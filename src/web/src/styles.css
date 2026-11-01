@@ -1129,3 +1129,59 @@ button.gcard:disabled { cursor: default; opacity: .9; }
 .cr-shop-item .game-btn { flex: none; }
 
 .cr-tile.used .cr-tile-art { filter: grayscale(.55) brightness(.78); } /* a looted Vault */
+
+/* --- Questions game ------------------------------------------------------- */
+.q-room { display: flex; flex-direction: column; gap: .8rem; }
+.q-controls { display: flex; align-items: center; justify-content: space-between; gap: .8rem; flex-wrap: wrap; padding: .6rem .8rem; }
+.q-filter { padding: .35rem .5rem; border-radius: 8px; }
+.q-card { text-align: center; padding: 1.6rem 1.2rem; border: 2px solid var(--line, rgba(0,0,0,.18)); border-radius: 16px; display: flex; flex-direction: column; gap: 1rem; align-items: center; }
+.q-card-tags { display: flex; gap: .5rem; }
+.q-tag { text-transform: uppercase; letter-spacing: .06em; font-size: .68rem; font-weight: 700; padding: .18rem .5rem; border-radius: 999px; background: rgba(0,0,0,.06); opacity: .8; }
+.q-depth-light { background: rgba(80, 170, 110, .22); }
+.q-depth-medium { background: rgba(210, 160, 60, .22); }
+.q-depth-deep { background: rgba(150, 90, 190, .22); }
+.q-text { font-size: 1.5rem; line-height: 1.35; font-weight: 700; margin: 0; max-width: 32ch; }
+.q-vote { display: flex; gap: 1rem; }
+.q-vote-btn { font-size: 1.4rem; line-height: 1; padding: .4rem .7rem; border-radius: 12px; border: 1px solid var(--line, rgba(0,0,0,.18)); background: transparent; cursor: pointer; opacity: .65; transition: transform .08s ease, opacity .12s ease; }
+.q-vote-btn:hover { opacity: 1; transform: translateY(-1px); }
+.q-vote-btn.on { opacity: 1; background: rgba(0,0,0,.08); border-color: currentColor; }
+.q-actions { display: flex; gap: .6rem; justify-content: center; }
+.q-suggest-link { align-self: center; background: none; border: none; color: inherit; opacity: .7; cursor: pointer; text-decoration: underline; font-size: .85rem; }
+.q-suggest-link:hover { opacity: 1; }
+.q-suggest { display: flex; flex-direction: column; gap: .5rem; padding: .8rem; }
+.q-suggest-row { display: flex; gap: .5rem; flex-wrap: wrap; align-items: center; }
+@media (prefers-color-scheme: dark) {
+  .q-tag { background: rgba(255,255,255,.1); }
+  .q-vote-btn.on { background: rgba(255,255,255,.14); }
+}
+
+/* Questions: category piles (click a pile to draw from that category). */
+.q-piles { display: flex; flex-wrap: wrap; gap: 1rem; justify-content: center; padding: .4rem 0 .2rem; }
+.q-pile { display: flex; flex-direction: column; align-items: center; gap: .4rem; background: none; border: none; cursor: pointer; padding: .3rem; width: 5.2rem; }
+.q-pile-deck { position: relative; width: 3.2rem; height: 4.4rem; border-radius: 9px; background: var(--pile, #888); box-shadow: 2px 2px 0 0 rgba(0,0,0,.18), 4px 4px 0 0 color-mix(in srgb, var(--pile, #888) 60%, #000 0%); transition: transform .1s ease, box-shadow .1s ease; }
+.q-pile:hover .q-pile-deck { transform: translateY(-3px); box-shadow: 2px 2px 0 0 rgba(0,0,0,.2), 6px 7px 0 0 color-mix(in srgb, var(--pile, #888) 55%, #000 0%); }
+.q-pile:active .q-pile-deck { transform: translateY(-1px); }
+.q-pile-label { font-size: .72rem; font-weight: 700; line-height: 1.1; text-align: center; }
+.q-pile-count { font-size: .64rem; opacity: .6; }
+.q-pile-icebreaker        { --pile: #38b2ac; }
+.q-pile-getting-to-know-you { --pile: #4f8ef7; }
+.q-pile-deep              { --pile: #9061c2; }
+.q-pile-relationship      { --pile: #e06a8b; }
+.q-pile-know-yourself     { --pile: #e0a53c; }
+.q-pile-playful           { --pile: #ef8a4a; }
+.q-hint { text-align: center; padding: 1.4rem 0; }
+
+/* Questions: pile groups (personal / topics / 18+) and the SFW toggle. */
+.q-pilegroups { display: flex; flex-direction: column; gap: .9rem; }
+.q-pilegroup { display: flex; flex-direction: column; gap: .3rem; }
+.q-grouphead { margin: 0; font-size: .7rem; text-transform: uppercase; letter-spacing: .08em; opacity: .55; text-align: center; }
+.q-sfw { display: flex; align-items: center; justify-content: center; gap: .4rem; font-size: .8rem; opacity: .8; }
+.q-pile-science-tech    { --pile: #2f9e8f; }
+.q-pile-society-history { --pile: #b07a3c; }
+.q-pile-culture         { --pile: #c7569e; }
+.q-pile-big-questions   { --pile: #5a66c2; }
+.q-pile-intimate        { --pile: #c23a52; }
+.q-pile-intimate .q-pile-deck::after {
+  content: "18+"; position: absolute; top: 3px; right: 3px;
+  font-size: .5rem; font-weight: 800; color: #fff; opacity: .9;
+}

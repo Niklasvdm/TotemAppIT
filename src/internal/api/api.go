@@ -40,7 +40,14 @@ type Catalog interface {
 	AddSuggestion(ctx context.Context, name, note string) error
 	AddReport(ctx context.Context, slug, reason, note string) error
 	AddGameReport(ctx context.Context, gameSlug, reason, note string) error
+	ListQuestions(ctx context.Context, f store.QuestionFilter) ([]store.Question, error)
+	AddQuestionVote(ctx context.Context, slug, voter string, value int) error
+	AddQuestionSuggestion(ctx context.Context, text, category, note string) error
 }
+
+// voterRe guards the anonymous vote token: a client-generated id (8–64 chars of
+// letters, digits and hyphens, e.g. a UUID). It is a dedupe key, not an identity.
+var voterRe = regexp.MustCompile(`^[A-Za-z0-9-]{8,64}$`)
 
 // Server holds the router and its dependencies.
 type Server struct {
@@ -117,12 +124,15 @@ func New(cat Catalog, images fs.FS, emoji map[string]string, opts ...Option) *Se
 		r.Get("/animals/{slug}/image", s.animalImage)
 		r.Get("/traits", s.listTraits)
 		r.Get("/emoji", s.emojiMap)
+		r.Get("/questions", s.listQuestions)
 
 		// Public write endpoints: rate-limited and strictly validated.
 		r.Group(func(r chi.Router) {
 			r.Use(newRateLimiter(10, time.Minute).middleware) // 10 writes/min/IP
 			r.Post("/suggestions", s.createSuggestion)
 			r.Post("/animals/{slug}/reports", s.createReport)
+			r.Post("/questions/{slug}/vote", s.voteQuestion)
+			r.Post("/question-suggestions", s.createQuestionSuggestion)
 		})
 
 		// Multiplayer games. Creating a room allocates a goroutine and a tick
@@ -443,6 +453,153 @@ func (s *Server) createGameReport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusAccepted, map[string]string{"status": "received"})
+}
+
+// --- Questions game ---------------------------------------------------------
+
+type questionDTO struct {
+	Slug     string `json:"slug"`
+	Category string `json:"category"`
+	Depth    string `json:"depth"`
+	Text     string `json:"text"` // in the requested language, falling back to English
+}
+
+// listQuestions returns the active catalogue, optionally filtered by category
+// and depth, with the text resolved to the requested language (English fallback
+// when a translation is not filled in yet).
+func (s *Server) listQuestions(w http.ResponseWriter, r *http.Request) {
+	lang := validLang(r.URL.Query().Get("lang"))
+	f := store.QuestionFilter{
+		Category: r.URL.Query().Get("category"),
+		Depth:    r.URL.Query().Get("depth"),
+		Status:   "active",
+	}
+	if f.Category != "" && !store.ValidQuestionCategory(f.Category) {
+		writeErr(w, http.StatusBadRequest, "invalid category")
+		return
+	}
+	if f.Depth != "" && !store.ValidQuestionDepth(f.Depth) {
+		writeErr(w, http.StatusBadRequest, "invalid depth")
+		return
+	}
+	qs, err := s.cat.ListQuestions(r.Context(), f)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "could not list questions")
+		return
+	}
+	out := make([]questionDTO, 0, len(qs))
+	for _, q := range qs {
+		out = append(out, questionDTO{Slug: q.Slug, Category: q.Category, Depth: q.Depth, Text: questionText(q, lang)})
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+// questionText picks the text for lang, falling back to English, then to any
+// non-empty translation, so a half-translated catalogue never serves "".
+func questionText(q store.Question, lang string) string {
+	byLang := map[string]string{"en": q.TextEN, "it": q.TextIT, "nl": q.TextNL}
+	if t := byLang[lang]; t != "" {
+		return t
+	}
+	if q.TextEN != "" {
+		return q.TextEN
+	}
+	for _, t := range byLang {
+		if t != "" {
+			return t
+		}
+	}
+	return ""
+}
+
+type voteReq struct {
+	Value string `json:"value"` // "like" | "dislike"
+	Voter string `json:"voter"` // anonymous per-browser token
+}
+
+// voteQuestion records a like/dislike for a question. The vote is a signal, not
+// a score: it dedupes per (question, voter token) so a re-vote overwrites.
+func (s *Server) voteQuestion(w http.ResponseWriter, r *http.Request) {
+	slug := chi.URLParam(r, "slug")
+	if !slugRe.MatchString(slug) {
+		writeErr(w, http.StatusNotFound, "question not found")
+		return
+	}
+	var req voteReq
+	if err := decodeJSON(w, r, &req); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	value, ok := store.VoteValue(req.Value)
+	if !ok {
+		writeErr(w, http.StatusBadRequest, "value must be like or dislike")
+		return
+	}
+	if !voterRe.MatchString(req.Voter) {
+		writeErr(w, http.StatusBadRequest, "invalid voter token")
+		return
+	}
+	err := s.cat.AddQuestionVote(r.Context(), slug, req.Voter, value)
+	if errors.Is(err, store.ErrNotFound) {
+		writeErr(w, http.StatusNotFound, "question not found")
+		return
+	}
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "could not save vote")
+		return
+	}
+	writeJSON(w, http.StatusAccepted, map[string]string{"status": "received"})
+}
+
+type questionSuggestionReq struct {
+	Text     string `json:"text"`
+	Category string `json:"category"`
+	Note     string `json:"note"`
+}
+
+// createQuestionSuggestion accepts a "suggest a question" submission. Deduped +
+// counted in the store; always answers "received".
+func (s *Server) createQuestionSuggestion(w http.ResponseWriter, r *http.Request) {
+	var req questionSuggestionReq
+	if err := decodeJSON(w, r, &req); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	text, ok := cleanQuestionText(req.Text)
+	if !ok {
+		writeErr(w, http.StatusBadRequest, "question must be 5–200 characters without angle brackets")
+		return
+	}
+	if req.Category != "" && !store.ValidQuestionCategory(req.Category) {
+		writeErr(w, http.StatusBadRequest, "invalid category")
+		return
+	}
+	note, ok := cleanNote(req.Note)
+	if !ok {
+		writeErr(w, http.StatusBadRequest, "note too long or contains disallowed characters")
+		return
+	}
+	if err := s.cat.AddQuestionSuggestion(r.Context(), text, req.Category, note); err != nil {
+		writeErr(w, http.StatusInternalServerError, "could not save suggestion")
+		return
+	}
+	writeJSON(w, http.StatusAccepted, map[string]string{"status": "received"})
+}
+
+// cleanQuestionText validates a suggested question: 5–200 runes, no control
+// characters and no angle brackets (defence in depth against stored markup).
+func cleanQuestionText(s string) (string, bool) {
+	s = strings.TrimSpace(s)
+	n := utf8.RuneCountInString(s)
+	if n < 5 || n > 200 {
+		return "", false
+	}
+	for _, r := range s {
+		if unicode.IsControl(r) || r == '<' || r == '>' {
+			return "", false
+		}
+	}
+	return s, true
 }
 
 // spaHandler serves the embedded single-page app. It returns the requested

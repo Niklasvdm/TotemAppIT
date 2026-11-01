@@ -47,6 +47,24 @@ func main() {
 		os.Exit(1)
 	}
 
+	// Load the Questions-game catalogue into the engine's in-memory deck. A Game
+	// has no DB handle, so the deck is built once here from the active questions
+	// and every Questions room draws from a snapshot of it.
+	if qs, err := st.ListQuestions(ctx, store.QuestionFilter{Status: "active"}); err != nil {
+		slog.Error("load questions", "err", err)
+		os.Exit(1)
+	} else {
+		cards := make([]game.QuestionCard, 0, len(qs))
+		for _, q := range qs {
+			cards = append(cards, game.QuestionCard{
+				Slug: q.Slug, Category: q.Category, Depth: q.Depth,
+				TextEN: q.TextEN, TextIT: q.TextIT, TextNL: q.TextNL,
+			})
+		}
+		game.SetQuestionDeck(cards)
+		slog.Info("questions deck loaded", "count", len(cards))
+	}
+
 	spa, ok := web.FS()
 	if ok {
 		slog.Info("serving embedded SPA (built with -tags embed)")

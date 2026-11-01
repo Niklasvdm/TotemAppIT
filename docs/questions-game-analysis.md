@@ -1,6 +1,6 @@
 ---
 link: https://github.com/Niklasvdm/TotemAppIT
-version: 0.21.1
+version: 0.26.0
 relate to:
   - "[[TotemApp-IT]]"
   - "[[TotemApp-IT-Games]]"
@@ -11,7 +11,7 @@ relate to:
 
 # Questions game: design & analysis
 
-Research and design for a **conversation / prompt-deck game** on the existing multiplayer engine, in the vein of Esther Perel's *Where Should We Begin*, the Dutch *Openhartig* series, The School of Life's question card sets and the *36 Questions* set. This note is the before-any-code brief: the design space it draws from, the open-source references worth reusing (content, not forks), how it plugs into the `Game` engine (see [[TotemApp-IT-Games]]), and the three features that shape it: per-question **like/dislike**, question **categories** (set still to be determined), and reuse of the existing in-room **report-a-problem** flag plus a **suggest-a-question** path. The game is not built yet; this is the design of record and the [main README](../README.md#issues--roadmap) carries the single roadmap entry.
+Research and design for a **conversation / prompt-deck game** on the existing multiplayer engine, in the vein of Esther Perel's *Where Should We Begin*, the Dutch *Openhartig* series, The School of Life's question card sets and the *36 Questions* set. This note is the design of record: the design space it draws from, the open-source references worth reusing (content, not forks), how it plugs into the `Game` engine (see [[TotemApp-IT-Games]]), and the three features that shape it: per-question **like/dislike**, question **categories**, and reuse of the existing in-room **report-a-problem** flag plus a **suggest-a-question** path. **Built in 0.25.0** (v1: draw-and-discuss); the [Open questions](#open-questions) below record how each was resolved, and the [game catalog](games-architecture.md#questions--conversation--prompt-deck) documents the shipped implementation.
 
 ## Concepts
 
@@ -164,16 +164,19 @@ Same discipline as the finder's [data provenance](../README.md#data-provenance--
 
 ## Open questions
 
-Genuine design decisions to settle before building, not a task list.
+Genuine design decisions, now resolved for v1 (0.25.0).
 
-- **Categories:** final set, and single-category vs multi-tag per question.
-- **UI placement:** where the like/dislike and report controls live in the room (ask before building, per the room-bar rule).
-- **Content storage:** `data/questions.json` seed into the DB (needed anyway for votes/reports) versus an embedded Go slice as other decks use.
-- **Vote identity:** per seat per room in v1, or a persisted per-question tally; and the dedupe key that follows.
-- **Scope of v1:** plain "draw and discuss" first, or the *Where Should We Begin* storyteller loop from the start.
+- **Categories:** RESOLVED (expanded in 0.26.0). **Single** category per question (not multi-tag), plus an orthogonal `depth` (light/medium/deep). Eleven categories in three client groups: six **personal** (`icebreaker`, `getting-to-know-you`, `deep`, `relationship`, `know-yourself`, `playful`), four **topic** (`science-tech`, `society-history`, `culture`, `big-questions` — these hold the impersonal "discussion topic" prompts, kept but separated so the personal piles stay personal), and one **18+** (`intimate`). The set is validated in `store.ValidQuestionCategory` (no DB CHECK) so it can keep evolving.
+- **Adult (18+) content:** RESOLVED. No clean openly-licensed adult set exists, so the `intimate` category is **original authored content**. It is **opt-out**: shown by default, hidden per-browser by a "SFW only" toggle that also excludes adult cards from that player's random draws (a `sfw` flag on the draw command enforces it server-side). No age confirmation, by product decision.
+- **UI placement:** RESOLVED. The like/dislike controls sit **directly under the question card** in the main room area; the report control is the shared room-bar `GameReportButton`, unchanged. The dice/action column rule does not apply (this game has none).
+- **Content storage:** RESOLVED. `data/questions.json` → the DB `question` table (source of truth, seeded by `totem-seed`), **loaded into an in-memory deck** at `totemd` startup. Not an embedded Go slice: the catalogue is DB-owned so it can grow and be moderated, but the running game reads a snapshot because a `Game` has no DB handle.
+- **Vote identity:** RESOLVED. An **anonymous per-browser token** minted client-side (localStorage), deduped on `(question, voter)`. Votes travel over HTTP (`POST …/vote`), not the socket, since the room goroutine cannot reach the store. It is a signal, not a score.
+- **Scope of v1:** RESOLVED. Plain **draw-and-discuss** (host starts; anyone draws next; no winner, no timer). The storyteller loop remains a later variant.
 
 ## Changelog
 
+- **0.26.0 (2026-10-22)** — Expanded the catalogue to 721 prompts across eleven categories in three groups (six personal, four topic, one 18+). Re-mapped the ~323 impersonal "discussion topic" prompts out of the personal piles into the new topic piles. Added an original, authored 18+ `intimate` category (35 prompts), opt-out behind a SFW toggle with a server-enforced `sfw` draw flag. Migration `0006` relaxed the category CHECK. Surveyed open question sets and confirmed `jackships/conversation-topics` remains the cleanest SFW source and no clean open 18+ set exists.
+- **0.25.0 (2026-10-22)** — Built (v1, draw-and-discuss). Added the `questions` game (`internal/game/questions.go`, fully public state, event-driven), migration `0005_questions.sql` (`question` / `question_vote` / `question_suggestion`), the `data/questions.json` seed (686 prompts curated from `jackships/conversation-topics`, English first) loaded into an in-memory deck at startup, the HTTP endpoints (`GET /api/v1/questions`, `POST …/{slug}/vote`, `POST /api/v1/question-suggestions`), `totem-admin` review commands, and the client page with like/dislike under the card and a category filter. All five open questions resolved above.
 - **0.21.1 (2026-10-17)** — Initial analysis note. Surveyed existing question decks (Perel, Openhartig, School of Life, WNRS, 36 Questions) and open-source references (`jackships/conversation-topics` as the content source; CAH engines and 36-questions SPAs as reference only). Proposed engine fit (one event-driven `Game`), per-question like/dislike, a TBD category set, and reuse of the existing report flag plus a suggest-a-question path. Nothing built yet.
 
 ## References

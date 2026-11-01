@@ -1,10 +1,11 @@
 ---
 link: https://github.com/Niklasvdm/TotemAppIT
-version: 0.24.7
+version: 0.26.4
 relate to:
   - "[[ReverseProxyWAF]]"
   - "[[AuthenticationServer]]"
   - "[[TotemApp-IT-Games]]"
+modified: 2026-10-25T18:00:00
 ---
 
 ```table-of-contents
@@ -12,7 +13,7 @@ relate to:
 
 # Totem Finder (IT)
 
-**Build `0.24.7`** — the version lives in [`VERSION`](VERSION) at the repo root and is the single source of truth. `deploy.sh` reads it and stamps it into both halves: the Go binaries via `-ldflags`, the SPA via a Vite `define` at `npm run build`. Go additionally embeds the commit itself, so a binary always identifies its source, and the full stamp reads `0.4.2+a1b2c3d`.
+**Build `0.26.4`** — the version lives in [`VERSION`](VERSION) at the repo root and is the single source of truth. `deploy.sh` reads it and stamps it into both halves: the Go binaries via `-ldflags`, the SPA via a Vite `define` at `npm run build`. Go additionally embeds the commit itself, so a binary always identifies its source, and the full stamp reads `0.4.2+a1b2c3d`.
 
 Both stamps are shown side by side in the game's **`F3` netcode HUD** — client and server separately, because a browser serving a cached bundle is exactly how "did my deploy go out?" becomes ambiguous. A mismatch is highlighted. Bump `VERSION` when you cut a release; a plain `go build` or `npm run build` outside the deploy reports `dev`, which is itself worth knowing.
 
@@ -1128,7 +1129,7 @@ Lightweight tracker. `[BUG]` broken · `[FEATURE]` new capability · `[ENHANCEME
 ### Open
 
 **Games**
-- `[FEATURE]` **Questions game (conversation / prompt deck)**: a new event-driven game on the engine (in the vein of *Where Should We Begin* / *Openhartig* / School of Life) where a drawn question is shown to the room, with per-question **like/dislike** voting, question **categories** (set TBD), the existing in-room **report-a-problem** flag reused, and a **suggest-a-question** path mirroring community suggestions. Content from an openly licensed set (CC BY `jackships/conversation-topics`) or original questions, never the copyrighted commercial decks. Full design in [docs/questions-game-analysis.md](docs/questions-game-analysis.md).
+- `[DONE]` **Questions game (conversation / prompt deck)** shipped in 0.25.0: an event-driven game where a drawn question is shown to the whole room, anyone can draw the next, and category piles narrow the draw across three groups: six personal piles (icebreaker, getting-to-know-you, deep, relationship, know-yourself, playful), four topic piles (science-tech, society-history, culture, big-questions), and an opt-out 18+ `intimate` pile (original authored content, hidden by a SFW toggle). 721 prompts total as of 0.26.0. Per-question **like/dislike** and a **suggest-a-question** path travel over HTTP (`POST /api/v1/questions/{slug}/vote`, `/question-suggestions`) because the in-room game has no DB handle; the existing in-room **report-a-problem** flag is reused unchanged. The catalogue is seeded from `data/questions.json` (686 prompts curated from CC BY `jackships/conversation-topics`, English first; it/nl await a DeepL pass) into the `question` table and loaded into an in-memory deck at startup. Review via `totem-admin question-suggestions` / `low-rated-questions`. Full design in [docs/questions-game-analysis.md](docs/questions-game-analysis.md).
 - `[ENHANCEMENT]` **Rename the crawler's "Pilfer" action** to a word players grasp at a glance (e.g. **Loot** or **Snatch**). It is correct English but uncommon enough to read as made-up. Change the player-facing copy only: `SPECIAL_INFO.pilfer` (name + blurb) and the button label/`title` in `src/web/src/games/crawler/{data.ts,actions.tsx}`, plus the it/en/nl strings once in-game i18n lands. Keep the internal `actPilfer` / `"pilfer"` slug and command unchanged so saves, tests and the wire protocol are untouched.
 - `[DONE]` **Crawler: floor-loot seeding rule (explore vs lay).** The chance is set by **how** a base-path tile is laid, not by its contents: an **EXPLORATION** lay (a hero stepping onto a fresh frontier) **always** has a **flat 30%** for **≥1** loose consumable (and ~40% of those a second piece); a proactive **LAY-phase** tile (where enemies spawn) has a **1-in-6** chance of one. Service tiles (shop / healing / portal), hazard rooms and the boss lair seed nothing; the Vault and fog room seed their own (`populateVault` / `populateFogRoom`, the latter L1 = always a cache, L2+ = 50/50 cache-or-ambush). Enemy kill drops (`dropFrom`) are separate. Implemented in `seedTileLoot` (`crawler_objects.go`).
 - `[BUG]` **Crawler: enemy stat badges overflow the tile and overlap across tiles.** `.cr-mon-badge` (the `🛡 ❤ 💥 ✊` line) is `white-space: nowrap` with no width cap, and nothing up the chain (`.cr-sq` / `.cr-squares` / `.cr-tile` / `.cr-cell`) clips, so a badge wider than its 1/3-tile square spills past the tile border and collides with the neighbour's. Fix: constrain and clip the badge, or keep only HP inline on the map and move the full stats to the existing `.cr-mon-stats` hover (tap-reveal on mobile). Separately, `assignMonsterSquares` overflow dumps extra robots on the walkable centre (square 4) and the client `tile.monsters.find(m => m.square === sq)` then paints only one of any stacked robots, so a crowded tile silently hides a robot; give overflow robots their own square and offset-render if a square ever holds more than one.

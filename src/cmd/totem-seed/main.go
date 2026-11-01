@@ -5,8 +5,10 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"log"
+	"os"
 
 	"github.com/Niklasvdm/TotemAppIT/internal/config"
 	"github.com/Niklasvdm/TotemAppIT/internal/ingest"
@@ -17,6 +19,7 @@ func main() {
 	dbPath := flag.String("db", "totem.db", "path to the (encrypted) database file")
 	// Default assumes you run from src/ (the module root); data/ lives at the repo root.
 	dataPath := flag.String("data", "../data/animals.json", "path to animals.json")
+	questionsPath := flag.String("questions", "../data/questions.json", "path to questions.json (Questions game catalogue)")
 	attrPath := flag.String("attributions", "../data/images/attributions.json", "path to image attributions (optional)")
 	force := flag.Bool("force", false, "replace an already-seeded catalogue (DESTRUCTIVE: wipes animals + cascade-wipes reports)")
 	merge := flag.Bool("merge", false, "idempotently add/update animals by slug without clearing (safe on a live DB; preserves reports)")
@@ -55,4 +58,21 @@ func main() {
 		log.Fatalf("load images: %v", err)
 	}
 	log.Printf("image attributions loaded for %d animals (from %s)", imgs, *attrPath)
+
+	// Questions-game catalogue. Merge (idempotent, preserves votes) unless a
+	// force reload was asked for; a missing file is skipped so animal-only seeds
+	// still work.
+	var qstats ingest.QuestionStats
+	if *merge || !*force {
+		qstats, err = ingest.MergeQuestionsFile(ctx, s, *questionsPath)
+	} else {
+		qstats, err = ingest.LoadQuestionsFile(ctx, s, *questionsPath, *force)
+	}
+	if errors.Is(err, os.ErrNotExist) {
+		log.Printf("no questions file at %s, skipping", *questionsPath)
+	} else if err != nil {
+		log.Fatalf("seed questions: %v", err)
+	} else {
+		log.Printf("seeded %d questions (from %s)", qstats.Questions, *questionsPath)
+	}
 }

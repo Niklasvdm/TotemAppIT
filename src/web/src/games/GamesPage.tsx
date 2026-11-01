@@ -16,6 +16,7 @@ const GAMES = [
   { slug: "hanabi", icon: "🎆", titleKey: "gameHanabi", blurbKey: "gameHanabiBlurb" },
   { slug: "crawler", icon: "🏰", titleKey: "gameCrawler", blurbKey: "gameCrawlerBlurb" },
   { slug: "skyjo", icon: "🂡", titleKey: "gameSkyjo", blurbKey: "gameSkyjoBlurb" },
+  { slug: "questions", icon: "💬", titleKey: "gameQuestions", blurbKey: "gameQuestionsBlurb" },
 ];
 
 export default function GamesPage() {

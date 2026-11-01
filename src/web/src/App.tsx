@@ -20,6 +20,7 @@ import DecryptoPage from "./games/decrypto/DecryptoPage";
 import HanabiPage from "./games/hanabi/HanabiPage";
 import CrawlerPage from "./games/crawler/CrawlerPage";
 import SkyjoPage from "./games/skyjo/SkyjoPage";
+import QuestionsPage from "./games/questions/QuestionsPage";
 
 export default function App() {
   // Load the slug->emoji map once; cards fall back to 🐾 if it's unavailable.
@@ -66,6 +67,7 @@ export default function App() {
         <Route path="/games/hanabi" element={<HanabiPage />} />
         <Route path="/games/crawler" element={<CrawlerPage />} />
         <Route path="/games/skyjo" element={<SkyjoPage />} />
+        <Route path="/games/questions" element={<QuestionsPage />} />
       </Routes>
       {quizOpen && <Quiz onClose={() => setQuizOpen(false)} />}
       {aboutOpen && <AboutTotems onClose={closeAbout} />}

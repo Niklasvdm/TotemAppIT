@@ -125,6 +125,45 @@ export function reportGame(game: string, reason: GameReportReason, note: string)
   return postJSON(`/api/v1/games/reports`, { game, reason, note });
 }
 
+// Questions game. Like/dislike and suggest-a-question travel over HTTP (the
+// in-room game has no DB handle), unlike every other in-game action which goes
+// over the WebSocket. The vote carries an anonymous per-browser token so a
+// re-vote overwrites rather than double-counts; it is a signal, not an identity.
+export type QuestionCategory =
+  | "icebreaker"
+  | "getting-to-know-you"
+  | "deep"
+  | "relationship"
+  | "know-yourself"
+  | "playful";
+
+// voterToken returns a stable anonymous id for this browser, minting one on
+// first use. localStorage can throw (private mode, blocked storage), so it
+// degrades to a per-session random token rather than failing a vote.
+let memoVoter = "";
+export function voterToken(): string {
+  if (memoVoter) return memoVoter;
+  try {
+    let t = localStorage.getItem("totem-voter");
+    if (!t) {
+      t = crypto.randomUUID();
+      localStorage.setItem("totem-voter", t);
+    }
+    memoVoter = t;
+  } catch {
+    memoVoter = crypto.randomUUID();
+  }
+  return memoVoter;
+}
+
+export function voteQuestion(slug: string, value: "like" | "dislike"): Promise<void> {
+  return postJSON(`/api/v1/questions/${encodeURIComponent(slug)}/vote`, { value, voter: voterToken() });
+}
+
+export function suggestQuestion(text: string, category: string, note: string): Promise<void> {
+  return postJSON(`/api/v1/question-suggestions`, { text, category, note });
+}
+
 // Games. Creating a room allocates a tick loop on the server, so this is
 // rate-limited there; the returned code is what other players type to join.
 export async function createGameRoom(game = "bomberman"): Promise<{ code: string }> {

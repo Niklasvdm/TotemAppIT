@@ -158,4 +158,17 @@ export const GAME_RULES: Record<string, GameRules> = {
     ],
     example: "You draw a -2 from the deck and swap it over a face-down card: your total drops and the replaced card goes to the discard, face-up, for the next player.",
   },
+  questions: {
+    icon: "💬",
+    title: "Questions",
+    players: "2+ players, co-op",
+    summary: "A conversation deck: draw a prompt, talk it over, draw the next. No winner, no timer.",
+    steps: [
+      "The host starts; a question is drawn and shown to everyone in the room.",
+      "Talk it over together, as deeply or as lightly as you like.",
+      "Anyone can draw the next question, and filter the draw by category (icebreaker, deep, relationship, and so on).",
+      "Give a question a 👍 or 👎 to tell us which prompts land well, or suggest your own for review.",
+    ],
+    example: "Category “Know yourself” draws: “What's the kindest thing a stranger has ever done for you?” — then the table takes turns answering.",
+  },
 };

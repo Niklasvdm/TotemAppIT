@@ -1,8 +1,9 @@
 ---
 link: https://github.com/Niklasvdm/TotemAppIT
-version: 0.23.2
+version: 0.26.0
 relate to:
   - "[[TotemApp-IT]]"
+modified: 2026-10-25T18:00:00
 ---
 
 ```table-of-contents
@@ -12,7 +13,7 @@ relate to:
 
 How the realtime multiplayer layer is put together, how **many rooms run side by side in one process**, and how a **new game** plugs into it. The main [README](../README.md#games-multiplayer) covers Bomberman's netcode (prediction, interpolation) in depth; this document is about the **shared engine** underneath it, the per-room isolation model, and the per-game rules that every game adds.
 
-As of **0.4.15** there are **ten** games on this engine (plus the Totem Crawler): Bomberman, Codenames, The Mind, The Game, Wavelength, Just One, Love Letter, Decrypto, Hanabi and Skyjo. The full [game catalog](#game-catalog) documents each one.
+As of **0.25.0** there are **eleven** games on this engine (plus the Totem Crawler): Bomberman, Codenames, The Mind, The Game, Wavelength, Just One, Love Letter, Decrypto, Hanabi, Skyjo and Questions. The full [game catalog](#game-catalog) documents each one.
 
 ## UML notation in this document
 
@@ -33,7 +34,7 @@ Everything that is *not* a game's rules is shared. A room is a code, a set of se
 
 The one capability these games need that Bomberman alone never did is **per-seat private views**: the Codenames spymaster sees the colour key and the guessers do not; in Love Letter you see your own hand and no one else's; in Hanabi it is inverted, you see everyone's hand *except* your own. So the room does not simply broadcast one state to all. On every change a turn-based game renders the view *each seat is allowed to see* and sends each seat its own frame.
 
-Two engine modes cover all eleven games (the ten above plus the Totem Crawler):
+Two engine modes cover all twelve games (the eleven above plus the Totem Crawler):
 
 - **Realtime** (`TickHz() > 0`): a server clock advances the simulation and broadcasts snapshots. **Bomberman only** (60 Hz). It uses `Outbox.Broadcast` because every player sees the same arena.
 - **Event-driven** (`TickHz() == 0`): no game clock. The room only pushes when a command changed something, so an idle room sends nothing. **Every other game.** These use `Outbox.Send` per seat for private views.
@@ -506,6 +507,16 @@ Every game reuses the whole engine; the per-game notes below are **all it adds**
 - **Flow:** a `setup` phase (everyone flips 2) picks the highest-sum starter, then on a turn you `draw` the deck (then `swap` into a cell, or `discardDraw` and `flip` a face-down one) or `takeDiscard` (then `swap`). Three equal face-up cards in a column clear (score 0).
 - **Win:** turning your whole grid up closes the round; everyone else gets one more turn, grids are revealed and summed, and the closer's score doubles if it is positive and not the lowest. First total past 100 ends the game; lowest total wins.
 - **Ref:** published edition rules (deck + closer-penalty confirmed against the rulebook). **File:** `skyjo.go` (7 tests). **Client:** `skyjo/SkyjoPage.tsx`.
+
+### Questions — conversation / prompt deck
+- **Players / type:** 2+, co-op. **Engine:** event-driven. No winner, no timer.
+- **Fully public:** a drawn question is shown to the whole room, so `viewFor` is identical for every seat (no private field at all). The host starts; after that **anyone** can draw the next prompt (co-op, no turns), optionally narrowing the draw by category.
+- **No DB handle (the load-bearing constraint):** a `Game` is built with only an `Outbox`, so it cannot read the catalogue or persist a vote. The catalogue lives in the DB (`question`, seeded from `data/questions.json`); `totemd` loads the active rows into a package-level deck at startup (`game.SetQuestionDeck`) and each room draws from a snapshot of it. Likes/dislikes and suggestions therefore travel over HTTP (`POST /api/v1/questions/{slug}/vote`, `/question-suggestions`), not the socket; the room's report flag is the shared one.
+- **State:** a snapshot deck of `QuestionCard`s, the current category filter, the current card index, a per-session `seen` set for no-repeat (reshuffles the filtered pool once exhausted), and a drawn counter.
+- **Categories:** eleven, in three client groups: six **personal** piles (icebreaker, getting-to-know-you, deep, relationship, know-yourself, playful), four **topic** piles (science-tech, society-history, culture, big-questions), and one **18+** pile (`intimate`, original authored content). Categories are validated in `store.ValidQuestionCategory`, not a DB CHECK (migration `0006` relaxed it).
+- **18+ is opt-out:** adult prompts show by default; the draw command carries a `sfw` flag (the drawer's "SFW only" toggle) that excludes adult categories from a random draw and refuses an adult-pile draw. No age gate, by design.
+- **Flow:** `start` (host) → lobby to play with no card (the table clicks a pile); `draw {category?, sfw?}` (any seat) → next; `reset` (host) → lobby.
+- **Ref:** SFW prompts curated from CC BY `jackships/conversation-topics`; the 18+ set authored originally. **File:** `questions.go` (7 tests). **Client:** `questions/QuestionsPage.tsx`. **Feedback DB:** migrations `0005_questions.sql` / `0006_question_categories.sql`; review via `totem-admin question-suggestions` / `low-rated-questions`.
 
 ## Adding a new game
 

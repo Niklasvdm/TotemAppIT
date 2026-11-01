@@ -21,6 +21,8 @@ type fakeCatalog struct {
 	gotSugg   [2]string // name, note
 	gotReport [3]string // slug, reason, note
 	gotGameRep [3]string // game, reason, note
+	gotVote   [3]string // slug, voter, value
+	gotQSugg  [3]string // text, category, note
 }
 
 func (f *fakeCatalog) ListAnimals(_ context.Context, flt store.Filter) ([]store.Animal, error) {
@@ -55,6 +57,20 @@ func (f *fakeCatalog) AddReport(_ context.Context, slug, reason, note string) er
 }
 func (f *fakeCatalog) AddGameReport(_ context.Context, gameSlug, reason, note string) error {
 	f.gotGameRep = [3]string{gameSlug, reason, note}
+	return nil
+}
+func (f *fakeCatalog) ListQuestions(_ context.Context, flt store.QuestionFilter) ([]store.Question, error) {
+	return []store.Question{{Slug: "ct-0001", Category: flt.Category, Depth: "deep", TextEN: "Why do we dream", Status: "active"}}, nil
+}
+func (f *fakeCatalog) AddQuestionVote(_ context.Context, slug, voter string, value int) error {
+	if slug != "ct-0001" {
+		return store.ErrNotFound
+	}
+	f.gotVote = [3]string{slug, voter, map[int]string{1: "like", -1: "dislike"}[value]}
+	return nil
+}
+func (f *fakeCatalog) AddQuestionSuggestion(_ context.Context, text, category, note string) error {
+	f.gotQSugg = [3]string{text, category, note}
 	return nil
 }
 
@@ -241,5 +257,72 @@ func TestRateLimit(t *testing.T) {
 	}
 	if !got429 {
 		t.Fatal("expected a 429 within 15 rapid writes")
+	}
+}
+
+func TestListQuestions(t *testing.T) {
+	fc := &fakeCatalog{}
+	srv := New(fc, nil, nil)
+
+	rec := do(t, srv, "/api/v1/questions?lang=en&category=deep")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("want 200, got %d (%s)", rec.Code, rec.Body)
+	}
+	if !strings.Contains(rec.Body.String(), "ct-0001") || !strings.Contains(rec.Body.String(), "Why do we dream") {
+		t.Fatalf("body missing question: %s", rec.Body)
+	}
+	if rec := do(t, srv, "/api/v1/questions?category=bogus"); rec.Code != http.StatusBadRequest {
+		t.Fatalf("bad category: want 400, got %d", rec.Code)
+	}
+	if rec := do(t, srv, "/api/v1/questions?depth=bogus"); rec.Code != http.StatusBadRequest {
+		t.Fatalf("bad depth: want 400, got %d", rec.Code)
+	}
+}
+
+func TestVoteQuestion(t *testing.T) {
+	fc := &fakeCatalog{}
+	srv := New(fc, nil, nil)
+
+	ok := `{"value":"like","voter":"abcd-1234-efgh"}`
+	if rec := doPost(t, srv, "/api/v1/questions/ct-0001/vote", ok); rec.Code != http.StatusAccepted {
+		t.Fatalf("valid vote: want 202, got %d (%s)", rec.Code, rec.Body)
+	}
+	if fc.gotVote[0] != "ct-0001" || fc.gotVote[2] != "like" {
+		t.Fatalf("passed through: %+v", fc.gotVote)
+	}
+	bad := map[string]int{
+		`{"value":"meh","voter":"abcd-1234-efgh"}`: http.StatusBadRequest, // bad value
+		`{"value":"like","voter":"short"}`:         http.StatusBadRequest, // token too short
+		`{"value":"like"}`:                         http.StatusBadRequest, // no voter
+	}
+	for b, want := range bad {
+		if rec := doPost(t, srv, "/api/v1/questions/ct-0001/vote", b); rec.Code != want {
+			t.Fatalf("want %d for %s, got %d", want, b, rec.Code)
+		}
+	}
+	if rec := doPost(t, srv, "/api/v1/questions/nope/vote", ok); rec.Code != http.StatusNotFound {
+		t.Fatalf("unknown question: want 404, got %d", rec.Code)
+	}
+}
+
+func TestCreateQuestionSuggestion(t *testing.T) {
+	fc := &fakeCatalog{}
+	srv := New(fc, nil, nil)
+
+	if rec := doPost(t, srv, "/api/v1/question-suggestions", `{"text":"What makes you feel most alive?","category":"deep"}`); rec.Code != http.StatusAccepted {
+		t.Fatalf("valid suggestion: want 202, got %d (%s)", rec.Code, rec.Body)
+	}
+	if fc.gotQSugg[0] != "What makes you feel most alive?" || fc.gotQSugg[1] != "deep" {
+		t.Fatalf("passed through: %+v", fc.gotQSugg)
+	}
+	bad := []string{
+		`{"text":"hi"}`,                              // too short
+		`{"text":"A fine question?","category":"x"}`, // bad category
+		`{"text":"has <b> markup in it here"}`,       // angle brackets
+	}
+	for _, b := range bad {
+		if rec := doPost(t, srv, "/api/v1/question-suggestions", b); rec.Code != http.StatusBadRequest {
+			t.Fatalf("want 400 for %s, got %d", b, rec.Code)
+		}
 	}
 }
