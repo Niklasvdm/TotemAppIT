@@ -1234,3 +1234,33 @@ button.gcard:disabled { cursor: default; opacity: .9; }
 .dc-prop { display: flex; flex-direction: column; gap: .4rem; align-items: center; }
 .dc-prop-code { font-size: 1.4rem; font-weight: 800; letter-spacing: .3em; }
 
+/* --- Shithead ------------------------------------------------------------- */
+.sh-room { display: flex; flex-direction: column; gap: .6rem; }
+.sh-table { display: flex; flex-wrap: wrap; gap: .5rem; }
+.sh-seat { border: 1px solid var(--line, rgba(0,0,0,.15)); border-radius: 8px; padding: .35rem .5rem; min-width: 8rem; flex: 1; }
+.sh-seat.turn { box-shadow: inset 0 0 0 2px rgba(224,165,60,.6); }
+.sh-seat.me { border-color: currentColor; }
+.sh-seat-name { font-weight: 600; font-size: .82rem; margin-bottom: .25rem; }
+.sh-seat-cards { display: flex; flex-wrap: wrap; gap: .25rem; align-items: center; }
+.sh-mini { font-size: .72rem; opacity: .7; }
+.sh-card { min-width: 2rem; height: 2.6rem; border-radius: 6px; border: 1px solid rgba(0,0,0,.25); background: #fff; color: #111; font-weight: 800; font-size: 1rem; display: inline-flex; align-items: center; justify-content: center; padding: 0 .3rem; }
+.sh-card.sh-up { height: 2rem; font-size: .85rem; }
+.sh-card.sh-magic { background: #fff3d6; border-color: #e0a53c; }
+.sh-center { display: flex; align-items: center; justify-content: space-between; gap: .8rem; padding: .5rem .8rem; flex-wrap: wrap; }
+.sh-pile { display: flex; align-items: center; gap: .4rem; }
+.sh-card.sh-top { height: 3rem; min-width: 2.4rem; font-size: 1.3rem; }
+.sh-pile-count { opacity: .6; font-size: .8rem; }
+.sh-you { display: flex; flex-direction: column; gap: .6rem; padding: .7rem; align-items: center; }
+.sh-hand { display: flex; flex-wrap: wrap; gap: .4rem; justify-content: center; }
+.sh-hand .sh-card { cursor: default; height: 3rem; min-width: 2.4rem; font-size: 1.2rem; }
+.sh-hand .sh-card.playable { cursor: pointer; }
+.sh-hand .sh-card.dim { opacity: .4; }
+.sh-hand .sh-card.sel { outline: 3px solid #e0a53c; transform: translateY(-4px); }
+.sh-card.sh-down { background: #30323a; color: #fff; cursor: pointer; }
+.sh-actions { display: flex; gap: .6rem; align-items: center; flex-wrap: wrap; justify-content: center; }
+.sh-standings { text-align: left; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .sh-card { background: #e8e8ea; }
+  :root:not([data-theme="light"]) .sh-card.sh-magic { background: #f0d79a; }
+}
+

@@ -87,4 +87,5 @@ var gameFactories = map[string]gameFactory{
 	"skyjo":       newSkyjoGame,
 	"questions":   newQuestionsGame,
 	"hopper":      newHopperGame,
+	"shithead":    newShitheadGame,
 }

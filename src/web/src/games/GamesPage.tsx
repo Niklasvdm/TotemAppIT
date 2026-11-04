@@ -18,6 +18,7 @@ const GAMES = [
   { slug: "skyjo", icon: "🂡", titleKey: "gameSkyjo", blurbKey: "gameSkyjoBlurb" },
   { slug: "questions", icon: "💬", titleKey: "gameQuestions", blurbKey: "gameQuestionsBlurb" },
   { slug: "hopper", icon: "🐸", titleKey: "gameHopper", blurbKey: "gameHopperBlurb" },
+  { slug: "shithead", icon: "🃏", titleKey: "gameShithead", blurbKey: "gameShitheadBlurb" },
 ];
 
 export default function GamesPage() {

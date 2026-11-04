@@ -172,6 +172,20 @@ export const GAME_RULES: Record<string, GameRules> = {
     ],
     example: "On the river, land on a drifting log and it carries you sideways — ride it, then hop off before it leaves the screen.",
   },
+  shithead: {
+    icon: "🃏",
+    title: "Shithead",
+    players: "2+ players",
+    summary: "Shed all your cards before everyone else; the last one still holding cards is the shithead.",
+    steps: [
+      "Everyone has three face-down cards, three face-up on top of them, and a hand (bigger with fewer players: 5 each for 2, 4 for 3, 3 for 4+).",
+      "On your turn play a card equal or higher than the pile top (drawing back up to your hand size while the deck lasts); magic cards change that.",
+      "Magic: 2 resets · 7 makes the next player go equal-or-lower · 8 reverses direction · 10 burns the pile (and you go again) · a Jack copies the card under it.",
+      "Four of a kind in a row burns the pile; four 10s in one move wins the whole game instantly.",
+      "Can't (or won't) play? Pick up the whole pile. When your hand and face-ups are gone, play your face-down cards blind.",
+    ],
+    example: "A 7 is played on a 5 — the next player must play a 5 or lower (or a magic card), or pick up the pile.",
+  },
   questions: {
     icon: "💬",
     title: "Questions",
