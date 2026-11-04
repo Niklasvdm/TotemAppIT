@@ -10,6 +10,9 @@ relate to:
 
 Dated, semver-tagged history for Totem Finder (IT). The single source of truth for the current build is [`VERSION`](VERSION); the live [Issues & Roadmap](README.md#issues--roadmap) stays in the [README](README.md). Tags: `[FEATURE]` new capability, `[CHANGE]` behaviour change, `[BUG]`/`[FIX]` fix, `[ENHANCEMENT]` polish, `[DOCS]`, `[CHORE]`, `[SECURITY]`, `[TEST]`.
 
+### 0.30.2 (2026-11-04)
+- `[CHANGE]` **Hopper now runs its simulation entirely client-side**, to remove the input lag the old 30Hz server-authoritative netcode had over the WAF. Each player's board is independent and deterministic (obstacles are a pure function of time), so hops, traffic, logs, collisions, the per-life timer and lives all run in the browser at the display's refresh rate, with nothing in the network hot path. The server (`hopper.go`) is now an event-driven lobby and shared scoreboard: it starts a round (a generation counter the client watches to reseed its sim), relays each client's reported progress into the race table every seat sees, and picks the winner. New client sim `games/hopper/sim.ts` (8 vitest cases); the bespoke 30Hz transport (`net.ts`) is replaced by the shared `useRoom`, and the server sim files (`hopper_sim.go`, `hopper_levels.go`) are deleted. Trade-off: a client is now trusted for its own reported score.
+
 ### 0.30.1 (2026-11-04)
 - `[CHORE]` **`deploy/upgrade-prod.sh`**, the prod counterpart of `update.sh` (which targets a build host). From the workstation it takes a consistent `backup.sh --stop` snapshot, makes `/etc/apt/keyrings/*` world-readable (prod's `nodesource.gpg` was `0600`, so `apt-get update` failed with "repository is not signed"), runs a non-interactive apt upgrade + autoremove, then checks `totemd` is active, `/healthz` answers, and whether a reboot is due. `--restart` restarts `totemd` (not needed by default: the binary is static Go), `--no-backup` skips the snapshot.
 

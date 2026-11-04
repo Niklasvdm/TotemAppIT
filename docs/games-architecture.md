@@ -1,6 +1,6 @@
 ---
 link: https://github.com/Niklasvdm/TotemAppIT
-version: 0.30.0
+version: 0.30.2
 relate to:
   - "[[TotemApp-IT]]"
 modified: 2026-10-25T18:00:00
@@ -13,7 +13,7 @@ modified: 2026-10-25T18:00:00
 
 How the realtime multiplayer layer is put together, how **many rooms run side by side in one process**, and how a **new game** plugs into it. The main [README](../README.md#games-multiplayer) covers Bomberman's netcode (prediction, interpolation) in depth; this document is about the **shared engine** underneath it, the per-room isolation model, and the per-game rules that every game adds.
 
-As of **0.30.0** there are **fourteen** games on this engine (plus the Totem Crawler): Bomberman, Codenames, The Mind, The Game, Wavelength, Just One, Love Letter, Decrypto, Hanabi, Skyjo, Questions, Hopper, Shithead and Durak. The full [game catalog](#game-catalog) documents each one. **Two are realtime** (Bomberman and Hopper); the rest are event-driven turn games.
+As of **0.30.2** there are **fourteen** games on this engine (plus the Totem Crawler): Bomberman, Codenames, The Mind, The Game, Wavelength, Just One, Love Letter, Decrypto, Hanabi, Skyjo, Questions, Hopper, Shithead and Durak. The full [game catalog](#game-catalog) documents each one. **Bomberman is the only server-authoritative realtime game** (`TickHz 60`); every other game is event-driven on the server. Hopper is realtime on screen, but its simulation runs client-side (its server is an event-driven scoreboard), so only Bomberman streams a server-driven clock.
 
 ## UML notation in this document
 
@@ -145,7 +145,7 @@ Game <|.. hanabiGame
 | `Conn` | one client's seat, 128-bit resume token, and bounded drop-oldest send channel | no |
 | `Game` | the rules: seating, commands, **per-seat view**, optional clock | **yes** |
 
-`Registry`, `Room` and `Conn` are entirely game-agnostic. Bomberman's old `*Match` was lifted out of `Room` and behind `Game` in the 0.3.9 engine refactor, so `bombermanGame` is simply the first realtime implementation (Hopper is the second), wire protocol byte-identical to before.
+`Registry`, `Room` and `Conn` are entirely game-agnostic. Bomberman's old `*Match` was lifted out of `Room` and behind `Game` in the 0.3.9 engine refactor, so `bombermanGame` is simply the first (and now only) server-side realtime implementation, wire protocol byte-identical to before. Hopper is realtime too, but it moved its simulation to the client (0.30.2), so its `Game` is event-driven like the turn games.
 
 ## The `Game` interface
 
@@ -521,13 +521,13 @@ Every game reuses the whole engine; the per-game notes below are **all it adds**
 - **Flow:** `start` (host) → lobby to play with no card (the table clicks a pile); `draw {category?, sfw?}` (any seat) → next; `reset` (host) → lobby.
 - **Ref:** SFW prompts curated from CC BY `jackships/conversation-topics`; the 18+ set authored originally. **File:** `questions.go` (7 tests). **Client:** `questions/QuestionsPage.tsx`. **Feedback DB:** migrations `0005_questions.sql` / `0006_question_categories.sql`; review via `totem-admin question-suggestions` / `low-rated-questions`.
 
-### Hopper — realtime road-and-river crossing
-- **Players / type:** 1-8, realtime race (30 Hz). The engine's **second realtime game** after Bomberman.
-- **Parallel per-player boards:** each player crosses their own board and may be on a different level, so the game sends a **per-seat snapshot** (`Outbox.Send`), not one broadcast arena. Everyone plays the same level set, so a given level is identical for all (fair race) with no per-player randomness.
-- **Deterministic obstacles (the key pattern):** traffic and logs are a pure, periodic function of (level, tick) — `hopLane.obstacleAt(t, cx)` — computed identically on the server (collision) and the client (rendering, mirrored in `hopper/levels.ts`). So obstacles are never streamed: the per-tick snapshot carries only the frog + lives/score/level/homes/timer and a compact race line, and there are **no shared-protocol (`WelcomeMsg`) changes** — Hopper defines its own snapshot struct.
-- **State:** per player a frog (`fx` float column so it can ride a drifting log, `row`), lives, score, current level, filled home slots, a per-life timer, and alive/respawning/finished/dead flags. Hops are grid-steps, **edge-triggered on the client** (one message per keypress), one consumed per tick; the server is authoritative for position and collisions. Water lanes carry the frog (drift = log speed); falling in, getting hit, going off the edge, or timing out costs a life.
+### Hopper — road-and-river crossing (client-side sim)
+- **Players / type:** 1-8 race. Realtime on screen, but the simulation runs **in the browser**, not on the server (reworked in 0.30.2 to kill input lag over the WAF).
+- **Why client-side (the key pattern):** each player crosses their own board, boards never interact, and obstacles are a pure, periodic function of (level, time) (`obstacleAt(l, t, cx)` in `hopper/levels.ts`). With nothing shared and nothing random, there is no reason to round-trip hops: the client owns the whole sim (`hopper/sim.ts`), so hops, traffic, logs, collisions, the per-life timer and lives all resolve locally at the display refresh rate.
+- **Server = lobby + scoreboard:** `hopperGame` is event-driven (`TickHz 0`). It holds a **generation** counter (bumped on each `start`; the client watches it to reseed its sim), relays each client's reported progress (`{lvl, h, score, lives, fin, dead}`) into a per-seat **race table** broadcast to everyone, and decides when the race is over (all present players finished or dead) and the winner (top score). A dropped (`gone`) seat no longer blocks the finish.
+- **Sim state (client):** a frog (`fx` float column so it can ride a drifting log, `row`), lives, score, level, filled home slots, a per-life timer, and alive/respawn/finished/dead flags. Water lanes carry the frog (drift = log speed); falling in, getting hit, going off the edge, or timing out costs a life. **Trade-off:** the client is trusted for its own score; acceptable for a party race.
 - **Flow:** `start` (host) → cross levels; fill every home slot → next level; clear the last level → finished; lose all lives → out. `over` when every player is finished or dead; winner is the top score.
-- **File:** `hopper.go` / `hopper_sim.go` / `hopper_levels.go` (7 tests). **Client:** `hopper/` (`GameRoom.tsx` canvas + rAF, `net.ts` lean transport with snapshot in a ref, `levels.ts` mirror). Generic Frogger look (no totem theming), original name (not the Konami trademark).
+- **File:** `hopper.go` (relay, 5 tests). **Client:** `hopper/` (`sim.ts` the simulation + 8 vitest cases, `GameRoom.tsx` canvas + rAF loop driving the sim over the shared `useRoom`, `levels.ts` the level set). Generic Frogger look (no totem theming), original name (not the Konami trademark).
 
 ### Shithead — card shedding
 - **Players / type:** 2+ (adds a 52-card deck per 6 players). **Engine:** event-driven.
@@ -566,4 +566,4 @@ The engine is the fixed part; a new game is a backend `Game` plus a client page.
 
 ## History
 
-The engine refactor (0.3.9) lifted Bomberman's `*Match` out of `Room` behind the `Game`/`Outbox` interfaces, proving the seam with zero behaviour change. The turn-based games were then built in the order **Codenames → The Mind → The Game → Wavelength** (0.3.9), each exercising a private-view shape, followed by **Just One, Love Letter, Decrypto and Hanabi** (0.4.0). They all run side by side on the same engine (Skyjo, the Totem Crawler, Questions and Hopper followed); Bomberman and Hopper are the two realtime `Game`s among them.
+The engine refactor (0.3.9) lifted Bomberman's `*Match` out of `Room` behind the `Game`/`Outbox` interfaces, proving the seam with zero behaviour change. The turn-based games were then built in the order **Codenames → The Mind → The Game → Wavelength** (0.3.9), each exercising a private-view shape, followed by **Just One, Love Letter, Decrypto and Hanabi** (0.4.0). They all run side by side on the same engine (Skyjo, the Totem Crawler, Questions and Hopper followed, then Shithead and Durak); Bomberman is the only server-side realtime `Game` among them (Hopper is realtime on screen but simulates client-side).
