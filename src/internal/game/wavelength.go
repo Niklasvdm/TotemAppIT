@@ -41,8 +41,9 @@ const (
 	wlMsgStart   = "start"   // host
 	wlMsgClue    = "clue"    // {clue} — psychic
 	wlMsgDial    = "dial"    // {value} — active team moves the dial
-	wlMsgLock    = "lock"    // active team locks the guess in
-	wlMsgBet     = "bet"     // {side:"left"|"right"} — other team
+	wlMsgLock    = "lock"    // active team: toggle "ready to lock the dial" vote
+	wlMsgBet     = "bet"     // {side:"left"|"right"} — other team: toggle a vote
+	wlMsgConfirm = "confirm" // finalize once the team vote has a majority
 	wlMsgNext    = "next"    // host — next round
 	wlMsgRestart = "restart" // host
 )
@@ -74,6 +75,12 @@ type wavelengthGame struct {
 	lastScore int  // points the guessing team just scored, for the reveal
 	betOK     bool // whether the counter-bet was right
 
+	// Team votes (resolved by majority, then an explicit confirm). lockReady is
+	// the active team's "ready to lock the dial" votes; betVote is the other
+	// team's left/right votes. Both cleared at each round.
+	lockReady map[int]bool
+	betVote   map[int]string
+
 	deckOrder []int // shuffled card indices
 	deckPos   int
 }
@@ -82,9 +89,11 @@ func newWavelengthGame(out Outbox, seed uint64) Game {
 	return &wavelengthGame{
 		out:     out,
 		rng:     rand.New(rand.NewPCG(seed, 0x243f6a8885a308d3)),
-		players: map[int]*wlPlayer{},
-		phase:   wlLobby,
-		winner:  -1,
+		players:   map[int]*wlPlayer{},
+		phase:     wlLobby,
+		winner:    -1,
+		lockReady: map[int]bool{},
+		betVote:   map[int]string{},
 	}
 }
 
@@ -172,16 +181,50 @@ func (g *wavelengthGame) Command(seat int, isHost bool, raw []byte) {
 		g.guess = clampInt(c.Value, 0, wlScale)
 
 	case wlMsgLock:
+		// A guesser toggles their "ready to lock" vote; the dial locks only on
+		// an explicit confirm once a majority of guessers are ready.
 		if g.phase != wlGuess || p.team != g.active || seat == g.psychic {
 			return
 		}
-		g.phase = wlBet
+		if g.lockReady[seat] {
+			delete(g.lockReady, seat)
+		} else {
+			g.lockReady[seat] = true
+		}
 
 	case wlMsgBet:
+		// A bettor toggles their left/right vote; it settles on confirm.
 		if g.phase != wlBet || p.team == g.active || (c.Side != "left" && c.Side != "right") {
 			return
 		}
-		g.score(c.Side)
+		if g.betVote[seat] == c.Side {
+			delete(g.betVote, seat) // toggle off
+		} else {
+			g.betVote[seat] = c.Side
+		}
+
+	case wlMsgConfirm:
+		switch g.phase {
+		case wlGuess: // active team confirms the locked dial
+			if p.team != g.active || seat == g.psychic {
+				return
+			}
+			if votes, need := len(g.lockReady), majority(len(g.guessers())); votes < need {
+				return
+			}
+			g.phase = wlBet
+		case wlBet: // other team confirms its majority side
+			if p.team == g.active {
+				return
+			}
+			side, ok := g.betMajority()
+			if !ok {
+				return
+			}
+			g.score(side)
+		default:
+			return
+		}
 
 	case wlMsgNext:
 		if !isHost || g.phase != wlReveal {
@@ -242,6 +285,8 @@ func (g *wavelengthGame) newRound(active int) {
 	g.counter = ""
 	g.lastScore = 0
 	g.betOK = false
+	g.lockReady = map[int]bool{}
+	g.betVote = map[int]string{}
 	g.phase = wlClue
 }
 
@@ -271,6 +316,42 @@ func (g *wavelengthGame) leader() int {
 
 func (g *wavelengthGame) canStart() bool {
 	return len(g.teamSeats(0)) >= 2 && len(g.teamSeats(1)) >= 2
+}
+
+// majority is the smallest number of votes that is a strict majority of n.
+func majority(n int) int { return n/2 + 1 }
+
+// guessers are the active team's seats excluding the psychic (who gave the clue
+// and does not guess).
+func (g *wavelengthGame) guessers() []int {
+	out := []int{}
+	for _, s := range g.teamSeats(g.active) {
+		if s != g.psychic {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// betMajority returns the side with a strict majority of the betting team's
+// votes, if one has it yet.
+func (g *wavelengthGame) betMajority() (string, bool) {
+	var left, right int
+	for _, side := range g.betVote {
+		if side == "left" {
+			left++
+		} else if side == "right" {
+			right++
+		}
+	}
+	need := majority(len(g.teamSeats(1 - g.active)))
+	if left >= need {
+		return "left", true
+	}
+	if right >= need {
+		return "right", true
+	}
+	return "", false
 }
 
 func (g *wavelengthGame) teamSeats(team int) []int {
@@ -345,6 +426,14 @@ type wlView struct {
 	You     int             `json:"you"`
 	YouTeam int             `json:"youTeam"`
 	Roster  []wlRosterEntry `json:"roster"`
+	// Team-vote state. LockReady: active-team seats ready to lock the dial.
+	// BetLeft/BetRight: other-team seats voting each side. GuessReady/BetSide:
+	// whether a majority has been reached (so the client can offer Confirm).
+	LockReady []int  `json:"lockReady"`
+	BetLeft   []int  `json:"betLeft"`
+	BetRight  []int  `json:"betRight"`
+	GuessReady bool  `json:"guessReady"`
+	BetSide    string `json:"betSide"` // majority side, "" if none yet
 }
 
 func (g *wavelengthGame) viewFor(seat int) wlView {
@@ -371,6 +460,23 @@ func (g *wavelengthGame) viewFor(seat int) wlView {
 	for s, p := range g.players {
 		v.Roster = append(v.Roster, wlRosterEntry{S: s, N: p.name, Team: p.team, Gone: !connected[s]})
 	}
+	v.LockReady = []int{}
+	for s := range g.lockReady {
+		v.LockReady = append(v.LockReady, s)
+	}
+	v.BetLeft, v.BetRight = []int{}, []int{}
+	for s, side := range g.betVote {
+		if side == "left" {
+			v.BetLeft = append(v.BetLeft, s)
+		} else if side == "right" {
+			v.BetRight = append(v.BetRight, s)
+		}
+	}
+	sort.Ints(v.LockReady)
+	sort.Ints(v.BetLeft)
+	sort.Ints(v.BetRight)
+	v.GuessReady = len(g.lockReady) >= majority(len(g.guessers()))
+	v.BetSide, _ = g.betMajority()
 	return v
 }
 

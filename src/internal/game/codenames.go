@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"log/slog"
 	"math/rand/v2"
+	"sort"
 	"strings"
 	"time"
 )
@@ -47,10 +48,14 @@ const (
 	cnMsgSetup   = "setup"   // choose team + role in the lobby
 	cnMsgStart   = "start"   // host deals a board and begins
 	cnMsgClue    = "clue"    // spymaster: word + count
-	cnMsgGuess   = "guess"   // guesser: reveal a tile
-	cnMsgPass    = "pass"    // guesser: end the turn early
+	cnMsgGuess   = "guess"   // guesser: vote/OK a tile (toggle)
+	cnMsgPass    = "pass"    // guesser: vote to end the turn (toggle)
+	cnMsgConfirm = "confirm" // guesser: finalize once the team vote has a majority
 	cnMsgRestart = "restart" // host: back to the lobby for a new game
 )
+
+// cnPassVote is the sentinel "tile" a guesser votes to end the turn.
+const cnPassVote = -1
 
 type cnPlayer struct {
 	name      string
@@ -79,15 +84,21 @@ type codenamesGame struct {
 	clue    *cnClueInfo
 	guesses int // guesses remaining this clue
 	winner  int // -1 none, else team
+
+	// Team vote: each active-team guesser votes a tile (or cnPassVote). A tile
+	// flips / the turn ends only on an explicit confirm once a value has a
+	// majority of the guessers. Cleared whenever the board state moves on.
+	tileVote map[int]int // seat -> tile (or cnPassVote)
 }
 
 func newCodenamesGame(out Outbox, seed uint64) Game {
 	return &codenamesGame{
-		out:     out,
-		rng:     rand.New(rand.NewPCG(seed, 0x243f6a8885a308d3)),
-		players: map[int]*cnPlayer{},
-		phase:   cnLobby,
-		winner:  -1,
+		out:      out,
+		rng:      rand.New(rand.NewPCG(seed, 0x243f6a8885a308d3)),
+		players:  map[int]*cnPlayer{},
+		phase:    cnLobby,
+		winner:   -1,
+		tileVote: map[int]int{},
 	}
 }
 
@@ -198,19 +209,45 @@ func (g *codenamesGame) Command(seat int, isHost bool, raw []byte) {
 		g.phase = cnGuess
 
 	case cnMsgGuess:
+		// A guesser votes for (or OKs another player's) tile; it flips only on an
+		// explicit confirm once a tile has a majority. Clicking the same tile
+		// again toggles the vote off.
 		if g.phase != cnGuess || p.team != g.turn || p.spymaster {
 			return
 		}
 		if c.Tile < 0 || c.Tile >= cnTiles || g.revealed[c.Tile] {
 			return
 		}
-		g.reveal(c.Tile)
+		if cur, ok := g.tileVote[seat]; ok && cur == c.Tile {
+			delete(g.tileVote, seat) // re-clicking the same tile toggles the vote off
+		} else {
+			g.tileVote[seat] = c.Tile
+		}
 
 	case cnMsgPass:
 		if g.phase != cnGuess || p.team != g.turn || p.spymaster {
 			return
 		}
-		g.endTurn()
+		if cur, ok := g.tileVote[seat]; ok && cur == cnPassVote {
+			delete(g.tileVote, seat)
+		} else {
+			g.tileVote[seat] = cnPassVote
+		}
+
+	case cnMsgConfirm:
+		if g.phase != cnGuess || p.team != g.turn || p.spymaster {
+			return
+		}
+		target, ok := g.voteMajority()
+		if !ok {
+			return
+		}
+		g.tileVote = map[int]int{} // consumed; reveal/endTurn may clear again
+		if target == cnPassVote {
+			g.endTurn()
+		} else {
+			g.reveal(target)
+		}
 
 	case cnMsgRestart:
 		if !isHost || g.phase != cnOver {
@@ -253,6 +290,7 @@ func (g *codenamesGame) deal() {
 	g.clue = nil
 	g.guesses = 0
 	g.winner = -1
+	g.tileVote = map[int]int{}
 	g.phase = cnClue
 }
 
@@ -288,7 +326,35 @@ func (g *codenamesGame) endTurn() {
 	g.turn = 1 - g.turn
 	g.clue = nil
 	g.guesses = 0
+	g.tileVote = map[int]int{}
 	g.phase = cnClue
+}
+
+// guesserCount is how many non-spymasters are on the active (guessing) team.
+func (g *codenamesGame) guesserCount() int {
+	n := 0
+	for _, p := range g.players {
+		if p.team == g.turn && !p.spymaster {
+			n++
+		}
+	}
+	return n
+}
+
+// voteMajority returns the tile (or cnPassVote) with a strict majority of the
+// guessers' votes, if one has it yet.
+func (g *codenamesGame) voteMajority() (int, bool) {
+	counts := map[int]int{}
+	for _, tile := range g.tileVote {
+		counts[tile]++
+	}
+	need := majority(g.guesserCount())
+	for tile, n := range counts {
+		if n >= need {
+			return tile, true
+		}
+	}
+	return 0, false
 }
 
 func (g *codenamesGame) win(team int) {
@@ -382,6 +448,17 @@ type cnView struct {
 
 	You    cnRosterEntry   `json:"you"`
 	Roster []cnRosterEntry `json:"roster"`
+
+	// Team vote (guess phase): each guesser's vote, whether a majority is in, and
+	// which tile it points at (cnPassVote = pass, -2 = no majority yet).
+	Votes     []cnVoteDTO `json:"votes"`
+	VoteReady bool        `json:"voteReady"`
+	VoteTile  int         `json:"voteTile"`
+}
+
+type cnVoteDTO struct {
+	S    int `json:"s"`
+	Tile int `json:"tile"`
 }
 
 func (g *codenamesGame) viewFor(seat int) cnView {
@@ -416,6 +493,16 @@ func (g *codenamesGame) viewFor(seat int) cnView {
 		v.Roster = append(v.Roster, cnRosterEntry{
 			S: s, N: p.name, Team: p.team, Spymaster: p.spymaster, Gone: !connected[s],
 		})
+	}
+	v.Votes = []cnVoteDTO{}
+	for s, tile := range g.tileVote {
+		v.Votes = append(v.Votes, cnVoteDTO{S: s, Tile: tile})
+	}
+	sort.Slice(v.Votes, func(i, j int) bool { return v.Votes[i].S < v.Votes[j].S })
+	if target, ok := g.voteMajority(); ok {
+		v.VoteReady, v.VoteTile = true, target
+	} else {
+		v.VoteTile = -2
 	}
 	return v
 }

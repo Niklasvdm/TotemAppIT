@@ -99,15 +99,26 @@ func TestWavelengthFullRoundScoring(t *testing.T) {
 		}
 	}
 	wlCmd(t, g, guesser, false, map[string]any{"t": wlMsgDial, "value": 11})
+	// team vote: the guesser readies, then an explicit confirm locks (majority of
+	// 1 guesser = 1).
 	wlCmd(t, g, guesser, false, map[string]any{"t": wlMsgLock})
-	if g.phase != wlBet || g.guess != 11 {
-		t.Fatalf("after lock: phase %q guess %d", g.phase, g.guess)
+	if g.phase != wlGuess {
+		t.Fatalf("ready alone should not lock: phase %q", g.phase)
 	}
-	// the OTHER team bets "left" (target 10 < guess 11 → correct → +1)
-	better := g.teamSeats(1 - active)[0]
-	wlCmd(t, g, better, false, map[string]any{"t": wlMsgBet, "side": "left"})
+	wlCmd(t, g, guesser, false, map[string]any{"t": wlMsgConfirm})
+	if g.phase != wlBet || g.guess != 11 {
+		t.Fatalf("after confirm: phase %q guess %d", g.phase, g.guess)
+	}
+	// the OTHER team (2 bettors) must reach a majority for "left", then confirm.
+	bs := g.teamSeats(1 - active)
+	wlCmd(t, g, bs[0], false, map[string]any{"t": wlMsgBet, "side": "left"})
+	if g.phase != wlBet {
+		t.Fatalf("one bet should not settle (needs majority): phase %q", g.phase)
+	}
+	wlCmd(t, g, bs[1], false, map[string]any{"t": wlMsgBet, "side": "left"})
+	wlCmd(t, g, bs[0], false, map[string]any{"t": wlMsgConfirm})
 	if g.phase != wlReveal {
-		t.Fatalf("after bet: phase %q", g.phase)
+		t.Fatalf("after majority bet + confirm: phase %q", g.phase)
 	}
 	if g.scores[active] != 3 {
 		t.Fatalf("active team score = %d, want 3", g.scores[active])
@@ -117,7 +128,7 @@ func TestWavelengthFullRoundScoring(t *testing.T) {
 	}
 	// at reveal, everyone sees the target
 	fo2 := g.out.(*fakeOutbox)
-	if wlLast(t, fo2, better).Target == nil {
+	if wlLast(t, fo2, bs[0]).Target == nil {
 		t.Fatal("target not revealed to everyone at reveal")
 	}
 }
@@ -136,11 +147,21 @@ func TestWavelengthRejectsWrongRoles(t *testing.T) {
 	if g.clue != "" || g.phase != wlClue {
 		t.Fatal("a non-psychic set the clue")
 	}
-	// the active team cannot bet on itself (bet is for the other team)
-	wlCmd(t, g, g.psychic, false, map[string]any{"t": wlMsgClue, "clue": "x"}) // advance to guess
-	wlCmd(t, g, guesser, false, map[string]any{"t": wlMsgLock})               // to bet
-	wlCmd(t, g, guesser, false, map[string]any{"t": wlMsgBet, "side": "left"})
+	// advance to the bet phase: psychic clues, the guesser readies + confirms.
+	wlCmd(t, g, g.psychic, false, map[string]any{"t": wlMsgClue, "clue": "x"})
+	wlCmd(t, g, guesser, false, map[string]any{"t": wlMsgLock})
+	wlCmd(t, g, guesser, false, map[string]any{"t": wlMsgConfirm})
 	if g.phase != wlBet {
-		t.Fatalf("active team was allowed to bet: phase %q", g.phase)
+		t.Fatalf("expected bet phase, got %q", g.phase)
+	}
+	// the active team cannot vote the bet (bet is for the other team)
+	wlCmd(t, g, guesser, false, map[string]any{"t": wlMsgBet, "side": "left"})
+	if len(g.betVote) != 0 {
+		t.Fatal("an active-team player was allowed to cast a bet vote")
+	}
+	// nor confirm it
+	wlCmd(t, g, guesser, false, map[string]any{"t": wlMsgConfirm})
+	if g.phase != wlBet {
+		t.Fatalf("active team was allowed to confirm the bet: phase %q", g.phase)
 	}
 }

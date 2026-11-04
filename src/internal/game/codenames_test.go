@@ -75,6 +75,14 @@ func (g *codenamesGame) curGuesser() int {
 	return 3
 }
 
+// cnPick votes a tile with the active guesser and confirms it. With one guesser
+// on the team (majority 1) that one vote + confirm flips the tile.
+func cnPick(t *testing.T, g *codenamesGame, tile int) {
+	t.Helper()
+	cnCmd(t, g, g.curGuesser(), false, map[string]any{"t": cnMsgGuess, "tile": tile})
+	cnCmd(t, g, g.curGuesser(), false, map[string]any{"t": cnMsgConfirm})
+}
+
 func firstTile(g *codenamesGame, colour string) int {
 	for i, c := range g.key {
 		if c == colour && !g.revealed[i] {
@@ -138,7 +146,7 @@ func TestCodenamesGuessOwnAgentContinues(t *testing.T) {
 	if g.phase != cnGuess || g.guesses != 3 {
 		t.Fatalf("after clue: phase %q guesses %d, want guess/3", g.phase, g.guesses)
 	}
-	cnCmd(t, g, g.curGuesser(), false, map[string]any{"t": cnMsgGuess, "tile": firstTile(g, teamColour(turn))})
+	cnPick(t, g, firstTile(g, teamColour(turn)))
 	if g.turn != turn || g.phase != cnGuess {
 		t.Fatalf("own-agent guess ended the turn: turn %d phase %q", g.turn, g.phase)
 	}
@@ -151,7 +159,7 @@ func TestCodenamesNeutralEndsTurn(t *testing.T) {
 	g, _ := startedGame(t, 2)
 	turn := g.turn
 	cnCmd(t, g, g.curSpymaster(), false, map[string]any{"t": cnMsgClue, "word": "x", "count": 1})
-	cnCmd(t, g, g.curGuesser(), false, map[string]any{"t": cnMsgGuess, "tile": firstTile(g, cnNeutralCol)})
+	cnPick(t, g, firstTile(g, cnNeutralCol))
 	if g.turn != 1-turn || g.phase != cnClue {
 		t.Fatalf("neutral did not pass the turn: turn %d (was %d), phase %q", g.turn, turn, g.phase)
 	}
@@ -161,7 +169,7 @@ func TestCodenamesAssassinLosesInstantly(t *testing.T) {
 	g, _ := startedGame(t, 3)
 	turn := g.turn
 	cnCmd(t, g, g.curSpymaster(), false, map[string]any{"t": cnMsgClue, "word": "x", "count": 1})
-	cnCmd(t, g, g.curGuesser(), false, map[string]any{"t": cnMsgGuess, "tile": firstTile(g, cnAssassin)})
+	cnPick(t, g, firstTile(g, cnAssassin))
 	if g.phase != cnOver || g.winner != 1-turn {
 		t.Fatalf("assassin: phase %q winner %d, want over and %d", g.phase, g.winner, 1-turn)
 	}
@@ -177,10 +185,41 @@ func TestCodenamesRevealingAllAgentsWins(t *testing.T) {
 		if tile == -1 {
 			break
 		}
-		cnCmd(t, g, g.curGuesser(), false, map[string]any{"t": cnMsgGuess, "tile": tile})
+		cnPick(t, g, tile)
 	}
 	if g.phase != cnOver || g.winner != turn {
 		t.Fatalf("clearing all agents: phase %q winner %d, want over and %d", g.phase, g.winner, turn)
+	}
+}
+
+func TestCodenamesTileVoteNeedsMajority(t *testing.T) {
+	// Two guessers on red: one vote is not enough, a second OK-ing the same tile
+	// reaches majority, then confirm flips it.
+	fo := newFakeOutbox(0, 1, 2, 3, 4)
+	g := newCodenamesGame(fo, 1).(*codenamesGame)
+	for i := 0; i < 5; i++ {
+		g.AddPlayer("p", "")
+	}
+	cnCmd(t, g, 0, false, map[string]any{"t": cnMsgSetup, "team": 0, "spymaster": true})
+	cnCmd(t, g, 1, false, map[string]any{"t": cnMsgSetup, "team": 0, "spymaster": false})
+	cnCmd(t, g, 2, false, map[string]any{"t": cnMsgSetup, "team": 0, "spymaster": false})
+	cnCmd(t, g, 3, false, map[string]any{"t": cnMsgSetup, "team": 1, "spymaster": true})
+	cnCmd(t, g, 4, false, map[string]any{"t": cnMsgSetup, "team": 1, "spymaster": false})
+	cnCmd(t, g, 0, true, map[string]any{"t": cnMsgStart})
+	g.turn = 0 // force red active for a deterministic test
+
+	cnCmd(t, g, 0, false, map[string]any{"t": cnMsgClue, "word": "x", "count": 2})
+	tile := firstTile(g, teamColour(0))
+
+	cnCmd(t, g, 1, false, map[string]any{"t": cnMsgGuess, "tile": tile}) // one vote
+	cnCmd(t, g, 1, false, map[string]any{"t": cnMsgConfirm})             // not a majority yet
+	if g.revealed[tile] {
+		t.Fatal("one of two guessers' votes should not flip the tile")
+	}
+	cnCmd(t, g, 2, false, map[string]any{"t": cnMsgGuess, "tile": tile}) // seat 2 OKs the same tile
+	cnCmd(t, g, 1, false, map[string]any{"t": cnMsgConfirm})
+	if !g.revealed[tile] {
+		t.Fatal("a majority + confirm should flip the tile")
 	}
 }
 

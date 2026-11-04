@@ -20,6 +20,24 @@ func dcCmd(t *testing.T, g *decryptoGame, seat int, host bool, m map[string]any)
 	g.Command(seat, host, b)
 }
 
+// dcDecode proposes the active team's decode and confirms it (the lone decoder
+// is a majority of 1).
+func dcDecode(t *testing.T, g *decryptoGame, decoder int, guess []int) {
+	t.Helper()
+	dcCmd(t, g, decoder, false, map[string]any{"t": dcMsgDecode, "guess": guess})
+	dcCmd(t, g, decoder, false, map[string]any{"t": dcMsgConfirm})
+}
+
+// dcIntercept proposes the opposing team's intercept and has every member OK it,
+// reaching the majority.
+func dcIntercept(t *testing.T, g *decryptoGame, opp []int, guess []int) {
+	t.Helper()
+	dcCmd(t, g, opp[0], false, map[string]any{"t": dcMsgIntercept, "guess": guess})
+	for _, s := range opp {
+		dcCmd(t, g, s, false, map[string]any{"t": dcMsgConfirm})
+	}
+}
+
 func startedDecrypto(t *testing.T, seed uint64) (*decryptoGame, *fakeOutbox) {
 	t.Helper()
 	fo := newFakeOutbox(0, 1, 2, 3) // 2v2: seats 0,2 vs 1,3
@@ -79,16 +97,13 @@ func TestDecryptoInterceptAndMiscomm(t *testing.T) {
 			decoder = s
 		}
 	}
-	interceptor := g.members(opp)[0]
-
 	dcCmd(t, g, enc, false, map[string]any{"t": dcMsgClue, "clues": []string{"a", "b", "c"}})
 	if g.phase != dcGuess {
 		t.Fatalf("phase after clues: %q", g.phase)
 	}
 	// The opposing team nails the code (interception); the active team misses.
-	dcCmd(t, g, interceptor, false, map[string]any{"t": dcMsgIntercept, "guess": g.code})
-	wrong := wrongCode(g.code)
-	dcCmd(t, g, decoder, false, map[string]any{"t": dcMsgDecode, "guess": wrong})
+	dcIntercept(t, g, g.members(opp), g.code)
+	dcDecode(t, g, decoder, wrongCode(g.code))
 
 	if g.teams[opp].intercepts != 1 {
 		t.Fatalf("opposing team should have 1 interception, got %d", g.teams[opp].intercepts)
@@ -106,16 +121,15 @@ func TestDecryptoTwoInterceptionsWin(t *testing.T) {
 	for i := 0; i < 4; i++ {
 		enc := g.encryptor
 		opp := 1 - g.activeTeam
-		var decoder, interceptor int
+		var decoder int
 		for _, s := range g.members(g.activeTeam) {
 			if s != enc {
 				decoder = s
 			}
 		}
-		interceptor = g.members(opp)[0]
 		dcCmd(t, g, enc, false, map[string]any{"t": dcMsgClue, "clues": []string{"a", "b", "c"}})
-		dcCmd(t, g, interceptor, false, map[string]any{"t": dcMsgIntercept, "guess": g.code})
-		dcCmd(t, g, decoder, false, map[string]any{"t": dcMsgDecode, "guess": g.code})
+		dcIntercept(t, g, g.members(opp), g.code)
+		dcDecode(t, g, decoder, g.code)
 		if g.phase == dcOver {
 			break
 		}

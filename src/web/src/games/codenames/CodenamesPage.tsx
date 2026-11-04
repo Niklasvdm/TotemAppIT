@@ -37,7 +37,12 @@ interface CnView {
   winner: number; // -1 none
   you: CnRoster;
   roster: CnRoster[];
+  votes: { s: number; tile: number }[]; // team votes this guess (tile, -1 = pass)
+  voteReady: boolean; // a value has a majority
+  voteTile: number; // majority target: -1 pass, -2 none, else tile
 }
+
+const CN_PASS = -1;
 
 const teamName = (t: number) => (t === 1 ? "Blue" : "Red");
 // Team colours, matching .cn-red / .cn-blue in styles.css. Used to tint a local
@@ -221,6 +226,7 @@ function CodenamesRoom({
       ) : (
         <>
           <Scoreboard v={v} />
+          <CnTeamStrip v={v} />
           <Board v={v} onGuess={(i) => g.send({ t: "guess", tile: i })} />
           <Controls v={v} myTurn={myTurn} isHost={isHost} send={g.send} />
         </>
@@ -288,6 +294,35 @@ function Lobby({
   );
 }
 
+// CnTeamStrip shows both teams in-game: your team, teammates, and a 👑 on the
+// active team's spymaster (the round's clue-giver / game master).
+function CnTeamStrip({ v }: { v: CnView }) {
+  return (
+    <div className="wl-teams">
+      {[0, 1].map((tm) => (
+        <div key={tm} className={`wl-teamcard ${tm === v.you.team ? "mine" : ""} ${tm === v.turn ? "active" : ""}`}>
+          <h4>
+            {teamName(tm)}
+            {tm === v.you.team ? " · your team" : ""}
+            {tm === v.turn ? " 🎯" : ""}
+          </h4>
+          <ul>
+            {v.roster
+              .filter((r) => r.team === tm)
+              .map((r) => (
+                <li key={r.s} className={r.gone ? "gone" : ""}>
+                  {r.spymaster ? (r.team === v.turn ? "👑 " : "🕵️ ") : "👤 "}
+                  {r.n}
+                  {r.s === v.you.s ? " (you)" : ""}
+                </li>
+              ))}
+          </ul>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 function Scoreboard({ v }: { v: CnView }) {
   return (
     <div className="cn-score panel">
@@ -319,6 +354,9 @@ function Board({ v, onGuess }: { v: CnView; onGuess: (i: number) => void }) {
         if (revealed) classes.push("cn-revealed", `cn-${shownCol}`);
         else if (spyCol) classes.push(`cn-spy-${spyCol}`);
         const clickable = canGuess && !revealed;
+        const nVotes = v.votes.filter((x) => x.tile === i).length;
+        const iVoted = v.votes.some((x) => x.tile === i && x.s === v.you.s);
+        if (iVoted) classes.push("cn-voted");
         return (
           <button
             key={i}
@@ -327,6 +365,7 @@ function Board({ v, onGuess }: { v: CnView; onGuess: (i: number) => void }) {
             onClick={() => clickable && onGuess(i)}
           >
             {word}
+            {!revealed && nVotes > 0 && <span className="cn-votebadge">{nVotes}</span>}
           </button>
         );
       })}
@@ -399,14 +438,21 @@ function Controls({
     return <p className="muted-note cn-wait">Waiting for the {teamName(v.turn)} spymaster…</p>;
   }
 
-  // guess phase
+  // guess phase: the team votes a tile (or pass); a majority + Confirm resolves it
   if (myTurn && !v.you.spymaster) {
+    const confirmLabel =
+      v.voteTile === CN_PASS ? "Confirm: end turn" : v.voteTile >= 0 ? `Confirm: ${v.words[v.voteTile]}` : "Confirm";
     return (
       <div className="cn-controls panel">
-        <span className="muted-note">Tap a card to guess, or end your turn.</span>
-        <button className="game-btn ghost" onClick={() => send({ t: "pass" })}>
-          End turn
-        </button>
+        <span className="muted-note">Tap a card to vote (tap again to unvote). A majority, then Confirm.</span>
+        <div className="cn-voterow">
+          <button className="game-btn ghost" onClick={() => send({ t: "pass" })}>
+            Vote to end turn
+          </button>
+          <button className="game-btn" disabled={!v.voteReady} onClick={() => send({ t: "confirm" })}>
+            {confirmLabel}
+          </button>
+        </div>
       </div>
     );
   }

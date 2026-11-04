@@ -35,6 +35,11 @@ interface WlView {
   you: number;
   youTeam: number;
   roster: WlRoster[];
+  lockReady: number[];
+  betLeft: number[];
+  betRight: number[];
+  guessReady: boolean;
+  betSide: string;
 }
 
 const SCALE = 20;
@@ -220,6 +225,7 @@ function WavelengthRoom({ code, name, onLeave, seatKey = "" }: { code: string; n
   const amPsychic = v.you === v.psychic;
   const onActive = v.youTeam === v.active;
   const psychicName = v.roster.find((r) => r.s === v.psychic)?.n ?? "";
+  const guessers = v.roster.filter((r) => r.team === v.active && r.s !== v.psychic).length;
 
   return (
     <div className="game-room wl-room">
@@ -233,6 +239,29 @@ function WavelengthRoom({ code, name, onLeave, seatKey = "" }: { code: string; n
             : `${teamName(v.active)}'s turn · first to 10`}
         </span>
         <span className="cn-score-blue">Right {v.right}</span>
+      </div>
+
+      <div className="wl-teams">
+        {[0, 1].map((tm) => (
+          <div key={tm} className={`wl-teamcard ${tm === v.youTeam ? "mine" : ""} ${tm === v.active ? "active" : ""}`}>
+            <h4>
+              {teamName(tm)}
+              {tm === v.youTeam ? " · your team" : ""}
+              {tm === v.active ? " 🎯" : ""}
+            </h4>
+            <ul>
+              {v.roster
+                .filter((r) => r.team === tm)
+                .map((r) => (
+                  <li key={r.s} className={r.gone ? "gone" : ""}>
+                    {r.s === v.psychic ? "👑 " : "👤 "}
+                    {r.n}
+                    {r.s === v.you ? " (you)" : ""}
+                  </li>
+                ))}
+            </ul>
+          </div>
+        ))}
       </div>
 
       <div className="wl-concepts">
@@ -280,9 +309,17 @@ function WavelengthRoom({ code, name, onLeave, seatKey = "" }: { code: string; n
               value={v.guess}
               onChange={(e) => g.send({ t: "dial", value: Number(e.target.value) })}
             />
-            <button className="game-btn" onClick={() => g.send({ t: "lock" })}>
-              Lock it in
-            </button>
+            <span className="muted-note">
+              {v.lockReady.length}/{guessers} ready to lock
+            </span>
+            <div className="wl-voterow">
+              <button className={`game-btn ghost ${v.lockReady.includes(v.you) ? "on" : ""}`} onClick={() => g.send({ t: "lock" })}>
+                {v.lockReady.includes(v.you) ? "✓ Ready" : "I'm ready"}
+              </button>
+              <button className="game-btn" disabled={!v.guessReady} onClick={() => g.send({ t: "confirm" })}>
+                Confirm lock
+              </button>
+            </div>
           </div>
         ) : (
           <p className="muted-note wl-wait">{teamName(v.active)} is dialling it in…</p>
@@ -291,12 +328,17 @@ function WavelengthRoom({ code, name, onLeave, seatKey = "" }: { code: string; n
       {v.ph === "bet" &&
         (!onActive ? (
           <div className="mind-controls panel">
-            <span className="muted-note">Is the real target left or right of their guess?</span>
-            <button className="game-btn ghost" onClick={() => g.send({ t: "bet", side: "left" })}>
-              ◀ Left
-            </button>
-            <button className="game-btn ghost" onClick={() => g.send({ t: "bet", side: "right" })}>
-              Right ▶
+            <span className="muted-note">Vote: is the real target left or right of their guess?</span>
+            <div className="wl-voterow">
+              <button className={`game-btn ghost ${v.betLeft.includes(v.you) ? "on" : ""}`} onClick={() => g.send({ t: "bet", side: "left" })}>
+                ◀ Left ({v.betLeft.length})
+              </button>
+              <button className={`game-btn ghost ${v.betRight.includes(v.you) ? "on" : ""}`} onClick={() => g.send({ t: "bet", side: "right" })}>
+                Right ({v.betRight.length}) ▶
+              </button>
+            </div>
+            <button className="game-btn" disabled={!v.betSide} onClick={() => g.send({ t: "confirm" })}>
+              {v.betSide ? `Confirm ${v.betSide === "left" ? "◀ Left" : "Right ▶"}` : "Waiting for a majority…"}
             </button>
           </div>
         ) : (

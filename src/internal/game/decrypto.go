@@ -41,8 +41,9 @@ const (
 const (
 	dcMsgStart     = "start"
 	dcMsgClue      = "clue"      // {clues:[3]} — encryptor only
-	dcMsgDecode    = "decode"    // {guess:[3]} — active team, not the encryptor
-	dcMsgIntercept = "intercept" // {guess:[3]} — opposing team
+	dcMsgDecode    = "decode"    // {guess:[3]} — active team: propose the decode
+	dcMsgIntercept = "intercept" // {guess:[3]} — opposing team: propose the intercept
+	dcMsgConfirm   = "confirm"   // OK the current proposal; latches on a majority
 	dcMsgNext      = "next"      // host
 	dcMsgRestart   = "restart"
 )
@@ -85,6 +86,13 @@ type decryptoGame struct {
 	decodeDone     bool
 	interceptDone  bool
 
+	// Team proposal + approvals: a member proposes a code guess, teammates OK it,
+	// and it latches (…Done) only once a majority of the eligible group approves.
+	decodeProp    []int
+	interceptProp []int
+	decodeOK      map[int]bool
+	interceptOK   map[int]bool
+
 	round   int
 	history []dcHist
 	winner  int // team, -1
@@ -92,12 +100,14 @@ type decryptoGame struct {
 
 func newDecryptoGame(out Outbox, seed uint64) Game {
 	return &decryptoGame{
-		out:     out,
-		rng:     rand.New(rand.NewPCG(seed, 0xbb67ae8584caa73b)),
-		players: map[int]*dcPlayer{},
-		teams:   [2]*dcTeam{{}, {}},
-		phase:   dcLobby,
-		winner:  -1,
+		out:         out,
+		rng:         rand.New(rand.NewPCG(seed, 0xbb67ae8584caa73b)),
+		players:     map[int]*dcPlayer{},
+		teams:       [2]*dcTeam{{}, {}},
+		phase:       dcLobby,
+		decodeOK:    map[int]bool{},
+		interceptOK: map[int]bool{},
+		winner:      -1,
 	}
 }
 
@@ -191,20 +201,40 @@ func (g *decryptoGame) Command(seat int, isHost bool, raw []byte) {
 		g.phase = dcGuess
 
 	case dcMsgDecode:
-		if g.phase != dcGuess || p.team != g.activeTeam || seat == g.encryptor || !validCode(c.Guess) {
+		// Propose the active team's decode; the proposer auto-approves. It latches
+		// only on a confirm once a majority of decoders approve.
+		if g.phase != dcGuess || p.team != g.activeTeam || seat == g.encryptor || g.decodeDone || !validCode(c.Guess) {
 			return
 		}
-		g.decodeGuess = append([]int{}, c.Guess...)
-		g.decodeDone = true
-		g.maybeResolve()
+		g.decodeProp = append([]int{}, c.Guess...)
+		g.decodeOK = map[int]bool{seat: true}
 
 	case dcMsgIntercept:
-		if g.phase != dcGuess || p.team == g.activeTeam || !validCode(c.Guess) {
+		if g.phase != dcGuess || p.team == g.activeTeam || g.interceptDone || !validCode(c.Guess) {
 			return
 		}
-		g.interceptGuess = append([]int{}, c.Guess...)
-		g.interceptDone = true
-		g.maybeResolve()
+		g.interceptProp = append([]int{}, c.Guess...)
+		g.interceptOK = map[int]bool{seat: true}
+
+	case dcMsgConfirm:
+		if g.phase != dcGuess {
+			return
+		}
+		if p.team == g.activeTeam && seat != g.encryptor && len(g.decodeProp) == 3 && !g.decodeDone {
+			g.decodeOK[seat] = true
+			if len(g.decodeOK) >= majority(len(g.decoders())) {
+				g.decodeGuess = append([]int{}, g.decodeProp...)
+				g.decodeDone = true
+				g.maybeResolve()
+			}
+		} else if p.team != g.activeTeam && len(g.interceptProp) == 3 && !g.interceptDone {
+			g.interceptOK[seat] = true
+			if len(g.interceptOK) >= majority(g.teamCount(1-g.activeTeam)) {
+				g.interceptGuess = append([]int{}, g.interceptProp...)
+				g.interceptDone = true
+				g.maybeResolve()
+			}
+		}
 
 	case dcMsgNext:
 		if !isHost || g.phase != dcReveal {
@@ -238,6 +268,18 @@ func (g *decryptoGame) teamCount(team int) int {
 		}
 	}
 	return n
+}
+
+// decoders are the active team's seats excluding the encryptor (who wrote the
+// clues and does not guess their own code).
+func (g *decryptoGame) decoders() []int {
+	out := []int{}
+	for _, s := range g.members(g.activeTeam) {
+		if s != g.encryptor {
+			out = append(out, s)
+		}
+	}
+	return out
 }
 
 func (g *decryptoGame) members(team int) []int {
@@ -282,6 +324,10 @@ func (g *decryptoGame) newRound() {
 	g.interceptGuess = nil
 	g.decodeDone = false
 	g.interceptDone = false
+	g.decodeProp = nil
+	g.interceptProp = nil
+	g.decodeOK = map[int]bool{}
+	g.interceptOK = map[int]bool{}
 	g.phase = dcClue
 }
 
@@ -366,16 +412,23 @@ type decryptoView struct {
 	// YourWords is your own team's four secret words; nil for the other team.
 	YourWords []string `json:"yourWords"`
 	// Code is shown to the encryptor while cluing, and to everyone at the reveal.
-	Code         []int           `json:"code"`
-	Clues        []string        `json:"clues"`
-	DecodeGuess  []int           `json:"decodeGuess"`
-	Intercept    []int           `json:"interceptGuess"`
-	DecodeDone   bool            `json:"decodeDone"`
-	InterceptHas bool            `json:"interceptDone"`
-	History      []dcHist        `json:"history"`
-	Teams        []dcTeamView    `json:"teams"`
-	Winner       int             `json:"winner"`
-	Roster       []dcRosterEntry `json:"roster"`
+	Code         []int    `json:"code"`
+	Clues        []string `json:"clues"`
+	DecodeGuess  []int    `json:"decodeGuess"`
+	Intercept    []int    `json:"interceptGuess"`
+	DecodeDone   bool     `json:"decodeDone"`
+	InterceptHas bool     `json:"interceptDone"`
+	// Your side's live proposal (guess phase): the proposed code, how many of
+	// your group have OK'd it, how many are needed (majority), and whether you
+	// have. Empty when there is no proposal yet.
+	Prop      []int           `json:"prop"`
+	PropOK    int             `json:"propOk"`
+	PropNeed  int             `json:"propNeed"`
+	IApproved bool            `json:"iApproved"`
+	History   []dcHist        `json:"history"`
+	Teams     []dcTeamView    `json:"teams"`
+	Winner    int             `json:"winner"`
+	Roster    []dcRosterEntry `json:"roster"`
 }
 
 func (g *decryptoGame) viewFor(seat int) decryptoView {
@@ -412,6 +465,15 @@ func (g *decryptoGame) viewFor(seat int) decryptoView {
 	for _, s := range g.order {
 		p := g.players[s]
 		v.Roster = append(v.Roster, dcRosterEntry{S: s, N: p.name, Team: p.team, Gone: !connected[s]})
+	}
+	if g.phase == dcGuess {
+		if me.team == g.activeTeam && seat != g.encryptor {
+			v.Prop = append([]int{}, g.decodeProp...)
+			v.PropOK, v.PropNeed, v.IApproved = len(g.decodeOK), majority(len(g.decoders())), g.decodeOK[seat]
+		} else if me.team != g.activeTeam {
+			v.Prop = append([]int{}, g.interceptProp...)
+			v.PropOK, v.PropNeed, v.IApproved = len(g.interceptOK), majority(g.teamCount(1-g.activeTeam)), g.interceptOK[seat]
+		}
 	}
 	return v
 }

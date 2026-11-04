@@ -41,6 +41,10 @@ interface DcView {
   interceptGuess: number[] | null;
   decodeDone: boolean;
   interceptDone: boolean;
+  prop: number[]; // your side's current proposed code ([] if none)
+  propOk: number; // how many of your group have OK'd it
+  propNeed: number; // majority needed
+  iApproved: boolean; // whether you've OK'd it
   history: DcHist[];
   teams: DcTeam[];
   winner: number;
@@ -247,6 +251,29 @@ function DecryptoRoom({ code, name, onLeave, seatKey = "" }: { code: string; nam
       </div>
       <p className="muted-note dc-turn">{teamName(v.activeTeam)} is encrypting · you are on {teamName(v.team)}</p>
 
+      <div className="wl-teams">
+        {[0, 1].map((tm) => (
+          <div key={tm} className={`wl-teamcard ${tm === v.team ? "mine" : ""} ${tm === v.activeTeam ? "active" : ""}`}>
+            <h4>
+              {teamName(tm)}
+              {tm === v.team ? " · your team" : ""}
+              {tm === v.activeTeam ? " 🎯" : ""}
+            </h4>
+            <ul>
+              {v.roster
+                .filter((r) => r.team === tm)
+                .map((r) => (
+                  <li key={r.s} className={r.gone ? "gone" : ""}>
+                    {r.s === v.encryptor ? "👑 " : "👤 "}
+                    {r.n}
+                    {r.s === v.you ? " (you)" : ""}
+                  </li>
+                ))}
+            </ul>
+          </div>
+        ))}
+      </div>
+
       {v.yourWords && (
         <div className="dc-words panel">
           <small className="muted-note">Your team's secret words</small>
@@ -304,19 +331,37 @@ function DecryptoRoom({ code, name, onLeave, seatKey = "" }: { code: string; nam
         if (amEncryptor) return <p className="muted-note wl-wait">Your clues are out — teams are guessing.</p>;
         if (already) return <p className="muted-note wl-wait">Guess locked in. Waiting for the other side…</p>;
         if (!iGuess && !iIntercept) return <p className="muted-note wl-wait">Waiting…</p>;
+        const kind = iGuess ? "decode" : "intercept";
+        const propose = () => { g.send({ t: kind, guess: myGuess }); setMyGuess([0, 0, 0]); };
+        const picker = (
+          <>
+            <CodePicker value={myGuess} onChange={setMyGuess} />
+            <button className="game-btn ghost" disabled={!distinctCode(myGuess)} onClick={propose}>
+              Propose {myGuess.filter((d) => d).join("-")}
+            </button>
+          </>
+        );
         return (
           <div className="mind-controls panel">
             <small className="muted-note">
               {iGuess ? "Decode your own team's code from the clues." : "Intercept — guess the enemy code!"}
             </small>
-            <CodePicker value={myGuess} onChange={setMyGuess} />
-            <button
-              className="game-btn"
-              disabled={!distinctCode(myGuess)}
-              onClick={() => { g.send({ t: iGuess ? "decode" : "intercept", guess: myGuess }); setMyGuess([0, 0, 0]); }}
-            >
-              Lock in {myGuess.filter((d) => d).join("-")}
-            </button>
+            {v.prop.length === 3 ? (
+              <div className="dc-prop">
+                <span className="muted-note">Proposed code</span>
+                <span className="dc-prop-code">{v.prop.join("-")}</span>
+                <span className="muted-note">{v.propOk}/{v.propNeed} approved</span>
+                <button className="game-btn" disabled={v.iApproved} onClick={() => g.send({ t: "confirm" })}>
+                  {v.iApproved ? "✓ You OK'd it" : "OK this guess"}
+                </button>
+                <details>
+                  <summary className="muted-note">Propose a different code</summary>
+                  {picker}
+                </details>
+              </div>
+            ) : (
+              picker
+            )}
           </div>
         );
       })()}
