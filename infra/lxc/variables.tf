@@ -34,6 +34,7 @@ variable "pm_api_token_id" {
 variable "pm_api_token_secret" {
   type        = string
   sensitive   = true
+  ephemeral   = true
   description = "Proxmox API token secret."
 }
 
@@ -62,6 +63,7 @@ variable "ostemplate" {
 variable "root_password" {
   type        = string
   sensitive   = true
+  ephemeral   = true
   description = "Root password for the container (scratch box — still keep it out of git)."
 }
 
@@ -186,4 +188,10 @@ variable "db_key" {
   default     = ""
   sensitive   = true
   description = "Adiantum DB encryption key. Written to /etc/totemd/totemd.env (mode 0600) and loaded by the totemd systemd unit. Keep it in the gitignored *.tfvars (like root_password). NOTE: it also lands in terraform.tfstate in plaintext — protect/gitignore state, or use the TPM-sealed credential method instead (see deploy/totemd.service). Empty = don't manage the key here."
+}
+
+variable "root_password_version" {
+  type        = number
+  default     = 1
+  description = "Bump to re-run terraform_data.root_password and rotate the container root password."
 }

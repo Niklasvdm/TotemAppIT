@@ -12,7 +12,7 @@
 # =============================================================================
 
 terraform {
-  required_version = ">= 1.4.0"
+  required_version = ">= 1.10.0" # ephemeral variables
 
   required_providers {
     proxmox = {
@@ -54,7 +54,10 @@ resource "proxmox_lxc" "totem_dev" {
   hostname    = var.hostname
 
   ostemplate = var.ostemplate
-  password   = var.root_password
+  # root password is set by terraform_data.root_password (below) so it never lands in state.
+  lifecycle {
+    ignore_changes = [password]
+  }
   start      = true
   onboot     = var.onboot # dev: false (scratch box); prod: true (auto-start on host reboot)
 
@@ -99,5 +102,31 @@ resource "proxmox_lxc" "totem_dev" {
       "/tmp/bootstrap-dev.sh '${var.go_version}' '${var.node_major}' '${var.timezone}' '${var.public_host}' '${var.db_key}'",
       "rm -f /tmp/bootstrap-dev.sh",
     ]
+  }
+}
+
+# -----------------------------------------------------------------------------
+# Root password, set over SSH instead of via proxmox_lxc.password.
+# var.root_password is ephemeral: Terraform never writes it to state or plan.
+# Bump var.root_password_version to rotate.
+# -----------------------------------------------------------------------------
+resource "terraform_data" "root_password" {
+  triggers_replace = [proxmox_lxc.totem_dev.id, var.root_password_version]
+
+  connection {
+    type    = "ssh"
+    host    = local.ssh_host
+    user    = "root"
+    agent   = true
+    timeout = "15m"
+  }
+
+  provisioner "file" {
+    content     = "root:${var.root_password}"
+    destination = "/root/.pw.tmp"
+  }
+
+  provisioner "remote-exec" {
+    inline = ["chpasswd < /root/.pw.tmp && shred -u /root/.pw.tmp"]
   }
 }
