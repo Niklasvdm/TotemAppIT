@@ -1,6 +1,6 @@
 ---
 link: https://github.com/Niklasvdm/TotemAppIT
-version: 0.26.4
+version: 0.30.0
 relate to:
   - "[[ReverseProxyWAF]]"
   - "[[AuthenticationServer]]"
@@ -13,7 +13,7 @@ modified: 2026-10-25T18:00:00
 
 # Totem Finder (IT)
 
-**Build `0.26.4`** — the version lives in [`VERSION`](VERSION) at the repo root and is the single source of truth. `deploy.sh` reads it and stamps it into both halves: the Go binaries via `-ldflags`, the SPA via a Vite `define` at `npm run build`. Go additionally embeds the commit itself, so a binary always identifies its source, and the full stamp reads `0.4.2+a1b2c3d`.
+**Build `0.30.0`** — the version lives in [`VERSION`](VERSION) at the repo root and is the single source of truth. `deploy.sh` reads it and stamps it into both halves: the Go binaries via `-ldflags`, the SPA via a Vite `define` at `npm run build`. Go additionally embeds the commit itself, so a binary always identifies its source, and the full stamp reads `0.4.2+a1b2c3d`.
 
 Both stamps are shown side by side in the game's **`F3` netcode HUD** — client and server separately, because a browser serving a cached bundle is exactly how "did my deploy go out?" becomes ambiguous. A mismatch is highlighted. Bump `VERSION` when you cut a release; a plain `go build` or `npm run build` outside the deploy reports `dev`, which is itself worth knowing.
 
@@ -360,7 +360,7 @@ It opens the same encrypted DB (needs `TOTEM_DB_KEY`) and lists entries sorted b
 
 The totem catalog is the content; the games are what gets people to open it at camp. The first one is a **Bomberman-style arena** where up to four players each pick a totem animal and fight on a 15×13 grid.
 
-Since then the room layer became a shared **engine**, and eight more games run on it: Codenames, The Mind, The Game and Wavelength (two-team and co-op), plus Just One, Love Letter, Decrypto and Hanabi. Bomberman is the only realtime game; the rest are turn-based and rely on **per-seat private views** (you see your own hand, not your neighbour's). The sections below cover Bomberman's netcode in depth; every game, how many rooms run at once, and how they stay isolated are documented in the [games architecture doc](docs/games-architecture.md) (jump to the [game catalog](docs/games-architecture.md#game-catalog) or [multi-tenancy](docs/games-architecture.md#multi-tenancy--isolation)).
+Since then the room layer became a shared **engine**, and thirteen more games run on it: Codenames, The Mind, The Game and Wavelength (two-team and co-op), Just One, Love Letter, Decrypto and Hanabi, Skyjo, the Questions conversation deck, the realtime road-crossing **Hopper**, and the card games **Shithead** and **Durak** (both scale by adding a deck per six players). Bomberman and Hopper are the realtime games; the rest are turn-based and rely on **per-seat private views** (you see your own hand, not your neighbour's). The sections below cover Bomberman's netcode in depth; every game, how many rooms run at once, and how they stay isolated are documented in the [games architecture doc](docs/games-architecture.md) (jump to the [game catalog](docs/games-architecture.md#game-catalog) or [multi-tenancy](docs/games-architecture.md#multi-tenancy--isolation)).
 
 **Server-authoritative, by design.** Clients send *intent* (a direction and whether the bomb key is down) and render what comes back. All movement, collision, fuses, blasts and deaths are decided by the server, so a tampered client cannot walk through walls, teleport, drop infinite bombs or survive a blast. The cost is one round trip of input latency, which is nothing on the LAN these games are played on.
 

@@ -1,6 +1,6 @@
 ---
 link: https://github.com/Niklasvdm/TotemAppIT
-version: 0.26.0
+version: 0.30.0
 relate to:
   - "[[TotemApp-IT]]"
 modified: 2026-10-25T18:00:00
@@ -13,7 +13,7 @@ modified: 2026-10-25T18:00:00
 
 How the realtime multiplayer layer is put together, how **many rooms run side by side in one process**, and how a **new game** plugs into it. The main [README](../README.md#games-multiplayer) covers Bomberman's netcode (prediction, interpolation) in depth; this document is about the **shared engine** underneath it, the per-room isolation model, and the per-game rules that every game adds.
 
-As of **0.25.0** there are **eleven** games on this engine (plus the Totem Crawler): Bomberman, Codenames, The Mind, The Game, Wavelength, Just One, Love Letter, Decrypto, Hanabi, Skyjo and Questions. The full [game catalog](#game-catalog) documents each one.
+As of **0.30.0** there are **fourteen** games on this engine (plus the Totem Crawler): Bomberman, Codenames, The Mind, The Game, Wavelength, Just One, Love Letter, Decrypto, Hanabi, Skyjo, Questions, Hopper, Shithead and Durak. The full [game catalog](#game-catalog) documents each one. **Two are realtime** (Bomberman and Hopper); the rest are event-driven turn games.
 
 ## UML notation in this document
 
@@ -34,7 +34,7 @@ Everything that is *not* a game's rules is shared. A room is a code, a set of se
 
 The one capability these games need that Bomberman alone never did is **per-seat private views**: the Codenames spymaster sees the colour key and the guessers do not; in Love Letter you see your own hand and no one else's; in Hanabi it is inverted, you see everyone's hand *except* your own. So the room does not simply broadcast one state to all. On every change a turn-based game renders the view *each seat is allowed to see* and sends each seat its own frame.
 
-Two engine modes cover all twelve games (the eleven above plus the Totem Crawler):
+Two engine modes cover all fifteen games (the fourteen above plus the Totem Crawler):
 
 - **Realtime** (`TickHz() > 0`): a server clock advances the simulation and broadcasts snapshots. **Bomberman only** (60 Hz). It uses `Outbox.Broadcast` because every player sees the same arena.
 - **Event-driven** (`TickHz() == 0`): no game clock. The room only pushes when a command changed something, so an idle room sends nothing. **Every other game.** These use `Outbox.Send` per seat for private views.
@@ -145,7 +145,7 @@ Game <|.. hanabiGame
 | `Conn` | one client's seat, 128-bit resume token, and bounded drop-oldest send channel | no |
 | `Game` | the rules: seating, commands, **per-seat view**, optional clock | **yes** |
 
-`Registry`, `Room` and `Conn` are entirely game-agnostic. Bomberman's old `*Match` was lifted out of `Room` and behind `Game` in the 0.3.9 engine refactor, so `bombermanGame` is simply the first (and only realtime) implementation, wire protocol byte-identical to before.
+`Registry`, `Room` and `Conn` are entirely game-agnostic. Bomberman's old `*Match` was lifted out of `Room` and behind `Game` in the 0.3.9 engine refactor, so `bombermanGame` is simply the first realtime implementation (Hopper is the second), wire protocol byte-identical to before.
 
 ## The `Game` interface
 
@@ -440,7 +440,8 @@ Every game reuses the whole engine; the per-game notes below are **all it adds**
 - **Players / type:** 4–10, two teams. **Engine:** event-driven.
 - **Private view (role-asymmetric):** both **spymasters** see the 5×5 colour key (which tiles are their agents, the enemy's, bystanders, the assassin); guessers see only revealed tiles. The first to claim spymaster on a team keeps it.
 - **State:** 25 words, the colour key, revealed tiles, current clue + count, whose turn, scores.
-- **Commands:** `clue(word, count)` (spymaster), `guess(tile)` / `endturn` (guessers), `start` / `restart`.
+- **Commands:** `clue(word, count)` (spymaster), `guess(tile)` / `pass` / `confirm` (guessers), `start` / `restart`.
+- **Team voting (0.28.1):** a guess is a per-member vote for a tile (or `pass`); tapping a card casts or OKs it, and a tile flips only on an explicit `confirm` once it has a majority of the guessers. The view carries per-tile vote tallies. An in-game team strip shows your team and a 👑 on the active spymaster.
 - **Win:** reveal all your team's agents; tap the assassin and you lose instantly.
 - **Refs:** [lxu213](https://github.com/lxu213/codenames), [cmkoller](https://github.com/cmkoller/codenames), [koldoon](https://github.com/koldoon/codenames-game). 403-word deck. **File:** `codenames.go` (7 tests). **Client:** `codenames/CodenamesPage.tsx`.
 
@@ -464,7 +465,8 @@ Every game reuses the whole engine; the per-game notes below are **all it adds**
 - **Players / type:** 4–12, two teams. **Engine:** event-driven.
 - **Private view (role-asymmetric):** only the current **psychic** sees the hidden target zone on the 0–20 dial; their team and the opponents do not.
 - **State:** the spectrum concept pair, the hidden target, the dial, the clue, the opponents' left/right bet, scores, teams.
-- **Commands:** `clue(text)`, `setDial`, `bet(left|right)`, `lockIn`, `start` / `restart`.
+- **Commands:** `clue(text)`, `dial`, `lock`, `bet(left|right)`, `confirm`, `next` / `restart`.
+- **Team voting (0.28.0):** the dial stays collaborative, but `lock` and `bet` are per-member toggle votes; the decision resolves by **majority then an explicit `confirm`** (no single player decides for the team). The view carries the ready/bet tallies; an in-game team strip shows your team, teammates and a 👑 on the psychic (the game-master).
 - **Win:** first team to 10. Scoring 4/3/2/0 by dial distance, +1 for a correct bet. Needs 2+ per team.
 - **Ref:** [cynicaloptimist/longwave](https://github.com/cynicaloptimist/longwave) (MIT), 168-pair deck. **File:** `wavelength.go` (5 tests). **Client:** `wavelength/WavelengthPage.tsx`.
 
@@ -488,7 +490,8 @@ Every game reuses the whole engine; the per-game notes below are **all it adds**
 - **Players / type:** 4–8 (two teams of 2+). **Engine:** event-driven.
 - **Private view (role-asymmetric):** a team sees only its own four secret words; the 3-digit code is shown only to the round's encryptor until the reveal.
 - **State:** each team's four words, the code (distinct digits 1–4), the three clues, both teams' guesses, interception/miscommunication tokens, the public history of past clues, scores.
-- **Commands:** `start`, `clue([3])` (encryptor), `decode([3])` (active team), `intercept([3])` (other team), `next` (host), `restart`.
+- **Commands:** `start`, `clue([3])` (encryptor), `decode([3])` / `intercept([3])` (propose a guess), `confirm` (OK the proposal), `next` (host), `restart`.
+- **Team voting (0.28.1):** `decode`/`intercept` now **propose** a 3-digit guess; it latches only once a majority of the eligible group `confirm` it (any member can propose a different code instead). The view carries the live proposal + approval count. An in-game team strip shows your team and a 👑 on the encryptor.
 - **Win:** intercept the enemy code twice to win; miss your own twice to lose; otherwise most interceptions after 8 rounds.
 - **Simplification:** the teams **alternate** as the encrypting team rather than both encrypting every round. Reuses the Codenames word deck. **File:** `decrypto.go` (4 tests). **Client:** `decrypto/DecryptoPage.tsx`.
 
@@ -518,6 +521,28 @@ Every game reuses the whole engine; the per-game notes below are **all it adds**
 - **Flow:** `start` (host) → lobby to play with no card (the table clicks a pile); `draw {category?, sfw?}` (any seat) → next; `reset` (host) → lobby.
 - **Ref:** SFW prompts curated from CC BY `jackships/conversation-topics`; the 18+ set authored originally. **File:** `questions.go` (7 tests). **Client:** `questions/QuestionsPage.tsx`. **Feedback DB:** migrations `0005_questions.sql` / `0006_question_categories.sql`; review via `totem-admin question-suggestions` / `low-rated-questions`.
 
+### Hopper — realtime road-and-river crossing
+- **Players / type:** 1-8, realtime race (30 Hz). The engine's **second realtime game** after Bomberman.
+- **Parallel per-player boards:** each player crosses their own board and may be on a different level, so the game sends a **per-seat snapshot** (`Outbox.Send`), not one broadcast arena. Everyone plays the same level set, so a given level is identical for all (fair race) with no per-player randomness.
+- **Deterministic obstacles (the key pattern):** traffic and logs are a pure, periodic function of (level, tick) — `hopLane.obstacleAt(t, cx)` — computed identically on the server (collision) and the client (rendering, mirrored in `hopper/levels.ts`). So obstacles are never streamed: the per-tick snapshot carries only the frog + lives/score/level/homes/timer and a compact race line, and there are **no shared-protocol (`WelcomeMsg`) changes** — Hopper defines its own snapshot struct.
+- **State:** per player a frog (`fx` float column so it can ride a drifting log, `row`), lives, score, current level, filled home slots, a per-life timer, and alive/respawning/finished/dead flags. Hops are grid-steps, **edge-triggered on the client** (one message per keypress), one consumed per tick; the server is authoritative for position and collisions. Water lanes carry the frog (drift = log speed); falling in, getting hit, going off the edge, or timing out costs a life.
+- **Flow:** `start` (host) → cross levels; fill every home slot → next level; clear the last level → finished; lose all lives → out. `over` when every player is finished or dead; winner is the top score.
+- **File:** `hopper.go` / `hopper_sim.go` / `hopper_levels.go` (7 tests). **Client:** `hopper/` (`GameRoom.tsx` canvas + rAF, `net.ts` lean transport with snapshot in a ref, `levels.ts` mirror). Generic Frogger look (no totem theming), original name (not the Konami trademark).
+
+### Shithead — card shedding
+- **Players / type:** 2+ (adds a 52-card deck per 6 players). **Engine:** event-driven.
+- **Private view:** your hand and the *values* of your face-down cards are yours; face-up cards and all counts are public. Suit is irrelevant, so a card is modelled purely by its rank (2..14), which makes multi-deck trivial.
+- **State:** each player's face-down/face-up/hand (stack size 5 for 2 players, 4 for 3, 3 for 4+), the draw deck, the discard pile, direction, whose turn, who has finished (and in what order).
+- **House rules:** 2 reset, 7 = next plays equal-or-lower than the card beneath it, 8 reverse, 10 burn (go again), J copies the card under it, four-of-a-kind in a row burns, **four 10s in one move wins instantly**; can't/won't play → pick up the pile; face-down cards flipped blind last.
+- **Win:** shed all your cards; the last player still holding cards is the shithead. **File:** `shithead.go` (8 tests). **Client:** `shithead/ShitheadPage.tsx`.
+
+### Durak — attack and defend
+- **Players / type:** 2+ (adds a 36-card deck, ranks 6..A, per 6 players). **Engine:** event-driven. Throw-in + transfer (*perevodnoy*) variant.
+- **Private view:** your hand is yours; everyone else sees only your card count. Suit matters (one suit is trump), so a card is a `{rank, suit}` pair. The turned trump card (the deck's bottom card, drawn last) and the trump suit are public.
+- **State:** each player's hand, the draw deck, the trump suit, the attacker and defender seats, and the table as parallel `atk`/`def` slices (`def[i]` beats `atk[i]`; a zero rank means still undefended).
+- **Flow:** the attacker leads one card; attackers throw in further cards of ranks already on the table (capped at six and at what the defender can cover). The defender beats each (higher same-suit card, or any trump on a non-trump, or a higher trump), **transfers** a same-rank card to the next player (only before any beat and while all attacks share a rank), or **takes** the pile (then is skipped). Hands refill to six after each bout, attacker first and defender last, while the deck lasts.
+- **Win:** once the deck is empty, emptying your hand gets you out; the last player holding cards is the durak (everyone out together is a draw). **File:** `durak.go` (8 tests). **Client:** `durak/DurakPage.tsx`.
+
 ## Adding a new game
 
 The engine is the fixed part; a new game is a backend `Game` plus a client page.
@@ -541,4 +566,4 @@ The engine is the fixed part; a new game is a backend `Game` plus a client page.
 
 ## History
 
-The engine refactor (0.3.9) lifted Bomberman's `*Match` out of `Room` behind the `Game`/`Outbox` interfaces, proving the seam with zero behaviour change. The turn-based games were then built in the order **Codenames → The Mind → The Game → Wavelength** (0.3.9), each exercising a private-view shape, followed by **Just One, Love Letter, Decrypto and Hanabi** (0.4.0). They all run side by side on the same engine (Skyjo and the Totem Crawler followed); Bomberman is just the one realtime `Game` among them.
+The engine refactor (0.3.9) lifted Bomberman's `*Match` out of `Room` behind the `Game`/`Outbox` interfaces, proving the seam with zero behaviour change. The turn-based games were then built in the order **Codenames → The Mind → The Game → Wavelength** (0.3.9), each exercising a private-view shape, followed by **Just One, Love Letter, Decrypto and Hanabi** (0.4.0). They all run side by side on the same engine (Skyjo, the Totem Crawler, Questions and Hopper followed); Bomberman and Hopper are the two realtime `Game`s among them.
