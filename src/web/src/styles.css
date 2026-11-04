@@ -1264,3 +1264,40 @@ button.gcard:disabled { cursor: default; opacity: .9; }
   :root:not([data-theme="light"]) .sh-card.sh-magic { background: #f0d79a; }
 }
 
+/* Durak */
+.du-room { display: flex; flex-direction: column; gap: .6rem; }
+.du-card { min-width: 2.1rem; height: 2.8rem; border-radius: 6px; border: 1px solid rgba(0,0,0,.25); background: #fff; color: #111; font-weight: 800; font-size: 1.05rem; display: inline-flex; align-items: center; justify-content: center; gap: .05rem; padding: 0 .3rem; }
+.du-card.du-red { color: #c62828; }
+.du-suit { font-weight: 700; }
+.du-head { display: flex; align-items: center; justify-content: space-between; gap: .8rem; padding: .5rem .8rem; flex-wrap: wrap; }
+.du-trumpbox { display: inline-flex; align-items: center; gap: .4rem; font-size: .85rem; }
+.du-suit.du-red { color: #c62828; }
+.du-trumpcard { height: 2.2rem; min-width: 1.8rem; font-size: .9rem; }
+.du-seats { display: flex; flex-wrap: wrap; gap: .5rem; }
+.du-seat { border: 1px solid var(--line, rgba(0,0,0,.15)); border-radius: 8px; padding: .35rem .5rem; min-width: 7rem; flex: 1; display: flex; flex-direction: column; gap: .2rem; }
+.du-seat.atk { box-shadow: inset 0 0 0 2px rgba(198,40,40,.5); }
+.du-seat.def { box-shadow: inset 0 0 0 2px rgba(60,130,224,.55); }
+.du-seat.me { border-color: currentColor; }
+.du-seat.out { opacity: .45; }
+.du-seat-name { font-weight: 600; font-size: .82rem; }
+.du-mini { font-size: .74rem; opacity: .7; }
+.du-table { min-height: 4rem; padding: .7rem .8rem; }
+.du-pairs { display: flex; flex-wrap: wrap; gap: .8rem; }
+.du-pair { position: relative; display: inline-flex; }
+.du-pair .du-defc { position: relative; margin-left: -1.3rem; top: .5rem; outline: 2px solid rgba(60,130,224,.55); }
+.du-pair.sel .du-atkc { outline: 3px solid #e0a53c; }
+.du-atkc { cursor: default; }
+.du-you { display: flex; flex-direction: column; gap: .6rem; padding: .7rem; align-items: center; }
+.du-rolehint { text-align: center; }
+.du-hand { display: flex; flex-wrap: wrap; gap: .4rem; justify-content: center; }
+.du-hand .du-card { cursor: default; height: 3rem; min-width: 2.3rem; font-size: 1.15rem; }
+.du-hand .du-card.playable { cursor: pointer; }
+.du-hand .du-card.dim { opacity: .4; }
+.du-hand .du-card.sel { outline: 3px solid #e0a53c; transform: translateY(-4px); }
+.du-actions { display: flex; gap: .6rem; align-items: center; flex-wrap: wrap; justify-content: center; }
+.du-actions .game-btn.active { outline: 2px solid #e0a53c; }
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .du-card { background: #e8e8ea; }
+  :root:not([data-theme="light"]) .du-card.du-red { color: #c62828; }
+}
