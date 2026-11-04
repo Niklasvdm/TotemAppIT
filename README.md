@@ -1018,21 +1018,23 @@ The unit is [`deploy/totemd.service`](deploy/totemd.service). The **encryption k
 
 ### Operations scripts
 
-All three take an optional **`user@host`** first argument and run over SSH on that host (like `sync.sh`/`deploy.sh`), so you trigger them from your workstation — no need to SSH in first. Omit it to run locally on the host.
+All four take an optional **`user@host`** first argument and run over SSH on that host (like `sync.sh`/`deploy.sh`), so you trigger them from your workstation — no need to SSH in first. Omit it to run locally on the host.
 
 | Script | What it does | From workstation |
 | ------ | ------------ | ---------------- |
 | [`deploy/deploy.sh`](deploy/deploy.sh) | Build (local or `--builder`) + ship binaries & assets + restart + healthcheck. | `./deploy/deploy.sh root@HOST` |
 | [`deploy/update.sh`](deploy/update.sh) | Keep a **build host** current: apt upgrade, Go toolchain, npm + `npm ci`. `--deps` also bumps deps, then builds + tests. | `./deploy/update.sh root@HOST` (repo at `REMOTE_REPO`, default `/root/totem-it`) |
+| [`deploy/upgrade-prod.sh`](deploy/upgrade-prod.sh) | Keep a **prod host** current: `backup.sh --stop` first, fix unreadable apt keyrings (a `0600` keyring breaks `apt-get update` for the `_apt` user), apt upgrade + autoremove, then verify `totemd` + `/healthz` and report if a reboot is due. `--restart` also restarts `totemd`; `--no-backup` skips the backup. | `./deploy/upgrade-prod.sh root@HOST` |
 | [`deploy/backup.sh`](deploy/backup.sh) | Timestamped, gzipped, rotated snapshot of the encrypted DB (`KEEP=` retention; `--stop` for a consistent copy). Cron-friendly. | `KEEP=30 ./deploy/backup.sh root@HOST` |
 
 Examples:
 ```
 ./deploy/backup.sh root@192.168.10.200              # back up prod from your laptop
 ./deploy/update.sh root@192.168.10.195 --deps       # update + bump deps on the build box
+./deploy/upgrade-prod.sh root@192.168.10.200        # back up + OS-upgrade prod
 ```
 
-> The backup is **ciphertext** (Adiantum), so it's safe to store offsite — but it's only restorable with the same `TOTEM_DB_KEY`. **Back the key up separately** (not beside the backups). `update.sh` targets a build/dev host (toolchain + source); a prod host that only runs the binary is maintained with `apt upgrade` + a redeploy.
+> The backup is **ciphertext** (Adiantum), so it's safe to store offsite — but it's only restorable with the same `TOTEM_DB_KEY`. **Back the key up separately** (not beside the backups). `update.sh` targets a build/dev host (toolchain + source); a prod host that only runs the binary is maintained with `upgrade-prod.sh` (OS packages) + a `deploy.sh` redeploy (new code).
 
 ### Dev vs. Prod
 

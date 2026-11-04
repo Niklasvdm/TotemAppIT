@@ -154,7 +154,7 @@ Cross-link notes with the frontmatter `relate to: - "[[NoteName]]"`.
 
 ## Versioning
 
-`VERSION` at the repo root is the single source of truth (currently `0.4.2`). `deploy.sh` stamps it
+`VERSION` at the repo root is the single source of truth (currently `0.30.1`). `deploy.sh` stamps it
 into the Go binaries (`-ldflags`) and the SPA (Vite `define`); the `F3` HUD shows client vs server
 stamps. Bump `VERSION` and add a dated semver entry to the README **Changelog** when cutting work.
 

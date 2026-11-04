@@ -10,6 +10,9 @@ relate to:
 
 Dated, semver-tagged history for Totem Finder (IT). The single source of truth for the current build is [`VERSION`](VERSION); the live [Issues & Roadmap](README.md#issues--roadmap) stays in the [README](README.md). Tags: `[FEATURE]` new capability, `[CHANGE]` behaviour change, `[BUG]`/`[FIX]` fix, `[ENHANCEMENT]` polish, `[DOCS]`, `[CHORE]`, `[SECURITY]`, `[TEST]`.
 
+### 0.30.1 (2026-11-04)
+- `[CHORE]` **`deploy/upgrade-prod.sh`**, the prod counterpart of `update.sh` (which targets a build host). From the workstation it takes a consistent `backup.sh --stop` snapshot, makes `/etc/apt/keyrings/*` world-readable (prod's `nodesource.gpg` was `0600`, so `apt-get update` failed with "repository is not signed"), runs a non-interactive apt upgrade + autoremove, then checks `totemd` is active, `/healthz` answers, and whether a reboot is due. `--restart` restarts `totemd` (not needed by default: the binary is static Go), `--no-backup` skips the snapshot.
+
 ### 0.30.0 — 2026-11-04
 - `[FEATURE]` **Durak (card game)** (slug `durak`), an event-driven turn game for 2+ in the throw-in + transfer (*perevodnoy*) variant, scaling by adding a 36-card deck (ranks 6..A) per 6 players. One suit is trump (set by the turned bottom card). The attacker leads a card; attackers may throw in further cards of ranks already on the table (capped at six and at what the defender can cover). The defender beats each attack with a higher same-suit card or any trump, **transfers** by adding a same-rank card to pass the defence to the next player (only before any beat, and only while all attacks share a rank), or **takes** the whole pile (and is then skipped). Hands refill to six after each bout (attacker first, defender last) while the deck lasts; once it is empty, emptying your hand gets you out and the last player holding cards is the durak. Backend `durak.go` (8 tests, verified on the box); client `durak/DurakPage.tsx`.
 
