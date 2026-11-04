@@ -3,176 +3,95 @@ package game
 import (
 	"encoding/json"
 	"testing"
-	"time"
 )
 
-func newHopper(t *testing.T, n int) (*hopperGame, *fakeOutbox) {
+func startedHopper(t *testing.T, n int) (*hopperGame, *fakeOutbox) {
 	t.Helper()
 	seats := make([]int, n)
 	for i := range seats {
 		seats[i] = i
 	}
 	fo := newFakeOutbox(seats...)
-	g := newHopperGame(fo, 1).(*hopperGame)
+	g := newHopperGame(fo, 0).(*hopperGame)
 	for i := 0; i < n; i++ {
 		g.AddPlayer("p", "")
 	}
+	raw, _ := json.Marshal(map[string]any{"t": MsgStart})
+	g.Command(0, true, raw)
 	return g, fo
 }
 
-func TestHopperObstacleAtIsPeriodic(t *testing.T) {
-	l := hopLane{Kind: hopRoad, Dir: 1, Speed: 0, Block: 2, Gap: 3, Offset: 0} // period 5, static
-	// block occupies u in [0,2); gap [2,5)
-	if !l.obstacleAt(0, 0.5) || !l.obstacleAt(0, 1.5) {
-		t.Fatal("expected block at u=0.5,1.5")
+func progress(g *hopperGame, seat, lvl, h, score, lives int, fin, dead bool) {
+	raw, _ := json.Marshal(map[string]any{
+		"t": hopMsgProgress, "lvl": lvl, "h": h, "score": score, "lives": lives, "fin": fin, "dead": dead,
+	})
+	g.Command(seat, false, raw)
+}
+
+func TestHopperStartBumpsGenAndPlays(t *testing.T) {
+	g, _ := startedHopper(t, 2)
+	if g.phase != hopPlay {
+		t.Fatalf("phase %q, want play", g.phase)
 	}
-	if l.obstacleAt(0, 2.5) || l.obstacleAt(0, 4.5) {
-		t.Fatal("expected gap at u=2.5,4.5")
+	if g.gen != 1 {
+		t.Fatalf("gen %d, want 1 after first start", g.gen)
 	}
-	if !l.obstacleAt(0, 5.5) { // wraps: 5.5 -> u=0.5
-		t.Fatal("expected periodic wrap at 5.5")
+	for s, p := range g.players {
+		if p.lives != hopStartLives || p.score != 0 || p.fin || p.dead {
+			t.Fatalf("seat %d not reset: %+v", s, p)
+		}
 	}
 }
 
-func TestHopperHopMovesAndScores(t *testing.T) {
-	g, _ := newHopper(t, 1)
-	g.start()
-	p := g.players[0]
-	startFX := p.fx
-	g.hop(p, hopInput{dy: 1})
-	if p.row != 1 || p.score != hopFwdPoints || p.bestRow != 1 {
-		t.Fatalf("forward hop: row=%d score=%d best=%d", p.row, p.score, p.bestRow)
+func TestHopperProgressUpdatesRace(t *testing.T) {
+	g, _ := startedHopper(t, 2)
+	progress(g, 0, 2, 3, 150, 2, false, false)
+	var me hopRaceDTO
+	for _, r := range g.snapshot().Race {
+		if r.S == 0 {
+			me = r
+		}
 	}
-	// hopping back does not re-award forward points
-	g.hop(p, hopInput{dy: -1})
-	if p.row != 0 || p.score != hopFwdPoints {
-		t.Fatalf("back hop should not score: row=%d score=%d", p.row, p.score)
-	}
-	g.hop(p, hopInput{dx: 1})
-	if p.fx != startFX+1 {
-		t.Fatalf("sideways hop fx=%v want %v", p.fx, startFX+1)
+	if me.Level != 2 || me.Homes != 3 || me.Score != 150 || me.Lives != 2 {
+		t.Fatalf("race line not updated: %+v", me)
 	}
 }
 
-func TestHopperDrownsOffLogAndRidesOnLog(t *testing.T) {
-	g, _ := newHopper(t, 1)
-	g.start()
-	p := g.players[0]
-	lv := hopLevels[0]
-	// find a water lane (dir +1, speed 2, block 3, gap 3, offset 0 is row 5)
-	p.row = 5
-	// gap position: center 4.5 -> u=4.5 in [3,6) gap -> drown
-	p.fx = 4
-	g.resolveTick(p, 0)
-	if p.alive || p.lives != hopStartLives-1 {
-		t.Fatalf("expected drown: alive=%v lives=%d", p.alive, p.lives)
-	}
-	// on a log: center 1.5 -> u=1.5 in [0,3) -> ride, fx drifts right
-	g.spawn(p)
-	p.row = 5
-	p.fx = 1
-	before := p.fx
-	g.resolveTick(p, 0)
-	if !p.alive {
-		t.Fatal("riding a log should keep the frog alive")
-	}
-	if p.fx <= before {
-		t.Fatalf("log should carry frog right: fx %v -> %v", before, p.fx)
-	}
-	_ = lv
-}
-
-func TestHopperHomeFillAndLevelAdvance(t *testing.T) {
-	g, _ := newHopper(t, 1)
-	g.start()
-	p := g.players[0]
-	lv := hopLevels[0]
-	homeRow := len(lv.Lanes) - 1
-	// fill all but the last slot directly
-	for i := range p.homes {
-		p.homes[i] = true
-	}
-	p.homes[len(p.homes)-1] = false
-	p.homesDone = len(p.homes) - 1
-	// land the frog on the last open slot
-	p.row = homeRow
-	p.fx = float64(lv.HomeCols[len(lv.HomeCols)-1])
-	g.resolveTick(p, 0)
-	if p.level != 1 {
-		t.Fatalf("filling every slot should advance the level, got level=%d", p.level)
-	}
-	if len(p.homes) != len(hopLevels[1].HomeCols) || p.homesDone != 0 {
-		t.Fatalf("new level should reset home progress: homes=%d done=%d", len(p.homes), p.homesDone)
+func TestHopperProgressIgnoredOutsidePlay(t *testing.T) {
+	g, _ := startedHopper(t, 2)
+	g.phase = hopLobby
+	progress(g, 0, 4, 5, 999, 1, false, false)
+	if g.players[0].score != 0 {
+		t.Fatalf("progress should be ignored in lobby, score=%d", g.players[0].score)
 	}
 }
 
-func TestHopperHedgeLandingKills(t *testing.T) {
-	g, _ := newHopper(t, 1)
-	g.start()
-	p := g.players[0]
-	lv := hopLevels[0]
-	p.row = len(lv.Lanes) - 1
-	p.fx = 0 // column 0 is not a home slot in level 0 (slots start at 1)
-	g.resolveTick(p, 0)
-	if p.alive || p.lives != hopStartLives-1 {
-		t.Fatalf("landing on the hedge should kill: alive=%v lives=%d", p.alive, p.lives)
+func TestHopperOverWhenAllDoneAndWinnerByScore(t *testing.T) {
+	g, _ := startedHopper(t, 2)
+	progress(g, 0, 1, 2, 120, 0, false, true) // seat 0 dies with 120
+	if g.phase != hopPlay {
+		t.Fatalf("one player still racing; should not be over yet")
 	}
-}
-
-func TestHopperQueuesHopsAndCaps(t *testing.T) {
-	g, _ := newHopper(t, 1)
-	g.start()
-	p := g.players[0]
-	for i := 0; i < hopInputQueueMax+3; i++ {
-		raw, _ := json.Marshal(ClientMsg{T: MsgInput, DY: 1})
-		g.Command(0, false, raw)
-	}
-	if len(p.inQ) != hopInputQueueMax {
-		t.Fatalf("queue should cap at %d, got %d", hopInputQueueMax, len(p.inQ))
-	}
-}
-
-func TestHopperHomeSnapTolerance(t *testing.T) {
-	g, _ := newHopper(t, 1)
-	g.start()
-	p := g.players[0]
-	lv := hopLevels[0]
-	p.row = len(lv.Lanes) - 1
-	p.fx = float64(lv.HomeCols[0]) + 0.4 // fractional, within tolerance of slot 0
-	g.resolveTick(p, 0)
-	if !p.homes[0] || p.homesDone != 1 {
-		t.Fatalf("a near-slot landing should score: homes0=%v done=%d", p.homes[0], p.homesDone)
-	}
-	if p.lives != hopStartLives {
-		t.Fatalf("near-slot landing should not cost a life: lives=%d", p.lives)
-	}
-}
-
-func TestHopperGameOverWhenAllDone(t *testing.T) {
-	g, _ := newHopper(t, 2)
-	g.start()
-	g.players[0].dead = true
-	g.players[1].finished = true
-	g.players[1].score = 999
-	g.checkOver()
+	progress(g, 1, 4, 5, 300, 3, true, false) // seat 1 finishes with 300
 	if g.phase != hopOver {
-		t.Fatalf("phase=%s want over", g.phase)
+		t.Fatalf("all done: phase %q, want over", g.phase)
 	}
 	if g.winner != 1 {
-		t.Fatalf("winner=%d want 1 (higher score)", g.winner)
+		t.Fatalf("higher score should win: winner %d, want 1", g.winner)
+	}
+	if !g.players[1].fin || g.players[1].wins != 1 {
+		t.Fatalf("finisher should tally a win: %+v", g.players[1])
 	}
 }
 
-func TestHopperStartAndTickProduceSnapshot(t *testing.T) {
-	g, fo := newHopper(t, 1)
-	raw, _ := json.Marshal(ClientMsg{T: MsgStart})
-	g.Command(0, true, raw) // host starts
-	g.Tick(time.Time{})
-	v, ok := fo.last[0].(hopSnapshot)
-	if !ok {
-		t.Fatalf("seat 0 got %T, want hopSnapshot", fo.last[0])
+func TestHopperGoneSeatDoesNotBlockOver(t *testing.T) {
+	g, _ := startedHopper(t, 2)
+	g.Dropped(1) // seat 1's socket dropped, seat held
+	progress(g, 0, 5, 5, 200, 2, true, false)
+	if g.phase != hopOver {
+		t.Fatalf("a gone seat should not block the finish: phase %q", g.phase)
 	}
-	if v.Ph != hopPlay || v.Me == nil || v.Me.Lives != hopStartLives {
-		t.Fatalf("snapshot: ph=%s me=%+v", v.Ph, v.Me)
+	if g.winner != 0 {
+		t.Fatalf("winner %d, want 0", g.winner)
 	}
 }

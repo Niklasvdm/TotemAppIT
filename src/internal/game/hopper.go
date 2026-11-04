@@ -7,63 +7,51 @@ import (
 	"time"
 )
 
-// hopperGame is the Frogger-inspired realtime game (see hopper_levels.go for the
-// board model). Unlike Bomberman it does NOT broadcast one shared arena: each
-// player crosses their own board and may be on a different level, so every seat
-// gets its own per-tick snapshot (Outbox.Send). Obstacles are not streamed; the
-// client recreates them from the level set (mirrored in the client) and the
-// snapshot's tick, and the server stays authoritative for hops and collisions.
+// hopperGame is the Frogger-inspired race. Each player crosses their OWN board,
+// and the boards are fully independent and deterministic (obstacles are a pure
+// function of time, with no cross-player interaction), so the simulation runs
+// entirely CLIENT-SIDE: hops, traffic, logs, collisions, the timer and lives all
+// live in the browser and render at the display's refresh rate, with nothing in
+// the network hot path. That removes the input lag the old 30Hz
+// server-authoritative version had over the WAF.
+//
+// This server is therefore just a lobby plus a shared scoreboard: it starts the
+// round (a generation counter the clients watch to (re)seed their local sim),
+// relays each client's reported progress into a race table every seat sees, and
+// decides when the race is over and who won. Event-driven (TickHz 0): it pushes
+// only when something changes, like the turn games. The level set itself lives
+// in the client (games/hopper/levels.ts).
 
 const (
-	hopTickHz     = 30
 	hopMaxPlayers = 8
 	hopStartLives = 3
-	hopRespawnTicks = hopTickHz / 2 // 0.5s between death and respawn
 
 	hopLobby = "lobby"
 	hopPlay  = "play"
 	hopOver  = "over"
 
-	// scoring
-	hopFwdPoints   = 10  // per new furthest row reached this crossing
-	hopHomePoints  = 50  // per home slot filled
-	hopLevelBonus  = 200 // clearing every home slot on a level
+	hopMsgProgress = "progress" // {lvl,h,score,lives,fin,dead} from a client's local sim
 )
 
-type hopInput struct{ dx, dy int }
-
+// hopPlayer is now just identity plus the latest progress the client reported.
 type hopPlayer struct {
 	name string
 	meta string
 
-	level   int
-	fx      float64 // column position (fractional while riding a log)
-	row     int
-	bestRow int // furthest row this crossing, for forward-progress scoring
-
-	lives int
+	level int
+	homes int // home slots filled on the current level
 	score int
+	lives int
+	fin   bool
+	dead  bool
 	wins  int
-
-	homes     []bool // filled home slots on the current level
-	homesDone int
-
-	alive        bool
-	respawnAt    uint64 // tick the respawn completes, when !alive
-	levelEndAt   uint64 // tick this life's timer expires
-	finished     bool   // cleared every level
-	dead         bool   // out of lives
-
-	inQ []hopInput // queued hops, one consumed per tick (no drops on fast taps)
 }
-
-const hopInputQueueMax = 5 // cap so a spammer can't build a long backlog
 
 type hopperGame struct {
 	out     Outbox
 	players map[int]*hopPlayer
 	phase   string
-	tick    uint64 // play-relative tick; obstacle time is tick/hopTickHz seconds
+	gen     int // round generation; bumped on each start so clients reseed their sim
 	winner  int
 	gone    map[int]bool // seats whose socket dropped but seat held
 }
@@ -114,13 +102,31 @@ func (g *hopperGame) Roster() []RosterEntry {
 }
 
 func (g *hopperGame) WelcomeExtra() WelcomeExtra { return WelcomeExtra{} }
-func (g *hopperGame) Joined(seat int)            { g.out.Send(seat, g.snapshotFor(seat)) }
-func (g *hopperGame) Dropped(seat int)           { g.gone[seat] = true; if p := g.players[seat]; p != nil { p.inQ = nil } }
-func (g *hopperGame) ToLobby()                   { g.resetToLobby(); g.broadcast() }
-func (g *hopperGame) TickHz() int                { return hopTickHz }
+func (g *hopperGame) Joined(seat int)            { g.out.Send(seat, g.snapshot()) }
+func (g *hopperGame) Dropped(seat int) {
+	g.gone[seat] = true
+	if g.phase == hopPlay {
+		g.checkOver()
+	}
+	g.broadcast()
+}
+func (g *hopperGame) ToLobby() { g.resetToLobby(); g.broadcast() }
+
+// Event-driven: no clock. The clients drive their own sims; the server only
+// reacts to start/progress/restart frames.
+func (g *hopperGame) TickHz() int    { return 0 }
+func (g *hopperGame) Tick(time.Time) {}
 
 func (g *hopperGame) Command(seat int, isHost bool, raw []byte) {
-	var msg ClientMsg
+	var msg struct {
+		T     string `json:"t"`
+		Level int    `json:"lvl"`
+		Homes int    `json:"h"`
+		Score int    `json:"score"`
+		Lives int    `json:"lives"`
+		Fin   bool   `json:"fin"`
+		Dead  bool   `json:"dead"`
+	}
 	if json.Unmarshal(raw, &msg) != nil {
 		return
 	}
@@ -129,20 +135,22 @@ func (g *hopperGame) Command(seat int, isHost bool, raw []byte) {
 		return
 	}
 	switch msg.T {
-	case MsgInput:
-		if g.phase == hopPlay && p.alive && !p.finished && !p.dead {
-			// a hop is edge-triggered on the client (one per keypress); queue it
-			// and consume one per tick so fast taps are never dropped.
-			in := hopInput{dx: clampHop(msg.DX), dy: clampHop(msg.DY)}
-			if (in.dx != 0 || in.dy != 0) && len(p.inQ) < hopInputQueueMax {
-				p.inQ = append(p.inQ, in)
-			}
-		}
-	case MsgStart, MsgRestart:
-		if !isHost {
+	case hopMsgProgress:
+		if g.phase != hopPlay {
 			return
 		}
-		if g.phase == hopPlay {
+		p.level, p.homes, p.score, p.lives = msg.Level, msg.Homes, msg.Score, msg.Lives
+		if msg.Fin && !p.fin {
+			p.fin = true
+			p.wins++ // "finished all levels" is a win for the roster tally
+		}
+		if msg.Dead {
+			p.dead = true
+		}
+		g.checkOver()
+		g.broadcast()
+	case MsgStart, MsgRestart:
+		if !isHost || g.phase == hopPlay {
 			return
 		}
 		slog.Debug("hopper start", "event", "cmd", "game", "hopper", "seat", seat, "cmd", msg.T)
@@ -152,30 +160,16 @@ func (g *hopperGame) Command(seat int, isHost bool, raw []byte) {
 	}
 }
 
-func clampHop(v int) int {
-	if v > 0 {
-		return 1
-	}
-	if v < 0 {
-		return -1
-	}
-	return 0
-}
-
 // --- lifecycle --------------------------------------------------------------
 
 func (g *hopperGame) start() {
 	g.phase = hopPlay
-	g.tick = 0
+	g.gen++
 	g.winner = -1
 	for _, p := range g.players {
-		p.level = 0
+		p.level, p.homes, p.score = 0, 0, 0
 		p.lives = hopStartLives
-		p.score = 0
-		p.finished = false
-		p.dead = false
-		p.inQ = nil
-		g.enterLevel(p, 0)
+		p.fin, p.dead = false, false
 	}
 }
 
@@ -183,66 +177,42 @@ func (g *hopperGame) resetToLobby() {
 	g.phase = hopLobby
 	g.winner = -1
 	for _, p := range g.players {
-		p.alive = false
-		p.inQ = nil
+		p.fin, p.dead = false, false
 	}
 }
 
-// enterLevel places the player at the start row of level idx and (re)arms the
-// per-life timer.
-func (g *hopperGame) enterLevel(p *hopPlayer, idx int) {
-	p.level = idx
-	lv := hopLevels[idx]
-	p.homes = make([]bool, len(lv.HomeCols))
-	p.homesDone = 0
-	g.spawn(p)
-}
-
-// spawn drops the player on the start row, timer re-armed.
-func (g *hopperGame) spawn(p *hopPlayer) {
-	lv := hopLevels[p.level]
-	p.row = 0
-	p.fx = float64(lv.W / 2)
-	p.bestRow = 0
-	p.alive = true
-	p.respawnAt = 0
-	p.inQ = nil // a fresh frog ignores hops queued by the previous one
-	p.levelEndAt = g.tick + uint64(lv.TimeSec)*hopTickHz
-}
-
-// --- Tick -------------------------------------------------------------------
-
-func (g *hopperGame) Tick(_ time.Time) {
-	if g.phase == hopLobby {
-		// Slow keepalive so a dead socket is noticed, like Bomberman's lobby pulse.
-		g.tick++
-		if g.tick%hopTickHz == 0 {
-			g.broadcast()
+// checkOver ends the race once every present player has finished or died. A seat
+// whose socket has dropped (gone) no longer blocks the finish.
+func (g *hopperGame) checkOver() {
+	if g.phase != hopPlay || len(g.players) == 0 {
+		return
+	}
+	for s, p := range g.players {
+		if !p.fin && !p.dead && !g.gone[s] {
+			return
 		}
-		return
 	}
-	if g.phase == hopOver {
-		return
+	g.phase = hopOver
+	g.winner = g.leader()
+}
+
+// leader is the highest score, ties broken by the lowest seat.
+func (g *hopperGame) leader() int {
+	best, bestScore := -1, -1
+	seats := make([]int, 0, len(g.players))
+	for s := range g.players {
+		seats = append(seats, s)
 	}
-	g.tick++
-	g.step()
-	g.broadcast()
+	sort.Ints(seats)
+	for _, s := range seats {
+		if p := g.players[s]; p.score > bestScore {
+			best, bestScore = s, p.score
+		}
+	}
+	return best
 }
 
 // --- snapshot + broadcast ---------------------------------------------------
-
-type hopMeDTO struct {
-	Level    int     `json:"lvl"`
-	FX       float64 `json:"fx"`
-	Row      int     `json:"row"`
-	Alive    bool    `json:"alive"`
-	Lives    int     `json:"lives"`
-	Score    int     `json:"score"`
-	Homes    []bool  `json:"homes"`
-	Finished bool    `json:"fin"`
-	Dead     bool    `json:"dead"`
-	TimeLeft float64 `json:"tl"` // seconds left this life
-}
 
 type hopRaceDTO struct {
 	S     int    `json:"s"`
@@ -250,33 +220,21 @@ type hopRaceDTO struct {
 	Level int    `json:"lvl"`
 	Homes int    `json:"h"`
 	Score int    `json:"score"`
+	Lives int    `json:"lives"`
 	Fin   bool   `json:"fin"`
 	Dead  bool   `json:"dead"`
 }
 
 type hopSnapshot struct {
 	T      string       `json:"t"`
-	K      uint64       `json:"k"` // obstacle-time tick
-	Hz     int          `json:"hz"`
 	Ph     string       `json:"ph"`
+	Gen    int          `json:"gen"`
 	Winner int          `json:"win"`
-	Me     *hopMeDTO    `json:"me,omitempty"`
 	Race   []hopRaceDTO `json:"race"`
 }
 
-func (g *hopperGame) snapshotFor(seat int) hopSnapshot {
-	s := hopSnapshot{T: MsgState, K: g.tick, Hz: hopTickHz, Ph: g.phase, Winner: g.winner}
-	if p := g.players[seat]; p != nil && g.phase != hopLobby {
-		tl := 0.0
-		if p.levelEndAt > g.tick {
-			tl = float64(p.levelEndAt-g.tick) / hopTickHz
-		}
-		s.Me = &hopMeDTO{
-			Level: p.level, FX: r2(p.fx), Row: p.row, Alive: p.alive, Lives: p.lives,
-			Score: p.score, Homes: p.homes, Finished: p.finished, Dead: p.dead, TimeLeft: tl,
-		}
-	}
-	// race line: every seat, ordered by seat
+func (g *hopperGame) snapshot() hopSnapshot {
+	s := hopSnapshot{T: MsgState, Ph: g.phase, Gen: g.gen, Winner: g.winner}
 	seats := make([]int, 0, len(g.players))
 	for st := range g.players {
 		seats = append(seats, st)
@@ -284,7 +242,10 @@ func (g *hopperGame) snapshotFor(seat int) hopSnapshot {
 	sort.Ints(seats)
 	for _, st := range seats {
 		p := g.players[st]
-		s.Race = append(s.Race, hopRaceDTO{S: st, N: p.name, Level: p.level, Homes: p.homesDone, Score: p.score, Fin: p.finished, Dead: p.dead})
+		s.Race = append(s.Race, hopRaceDTO{
+			S: st, N: p.name, Level: p.level, Homes: p.homes, Score: p.score,
+			Lives: p.lives, Fin: p.fin, Dead: p.dead,
+		})
 	}
 	if s.Race == nil {
 		s.Race = []hopRaceDTO{}
@@ -293,7 +254,8 @@ func (g *hopperGame) snapshotFor(seat int) hopSnapshot {
 }
 
 func (g *hopperGame) broadcast() {
+	snap := g.snapshot()
 	for _, seat := range g.out.Seats() {
-		g.out.Send(seat, g.snapshotFor(seat))
+		g.out.Send(seat, snap)
 	}
 }

@@ -1,18 +1,7 @@
-// Wire shapes for Hopper, mirroring the hopSnapshot / hopMeDTO / hopRaceDTO
-// structs in internal/game/hopper.go. Keep both sides in step.
-
-export interface HopMe {
-  lvl: number;
-  fx: number;
-  row: number;
-  alive: boolean;
-  lives: number;
-  score: number;
-  homes: boolean[];
-  fin: boolean;
-  dead: boolean;
-  tl: number; // seconds left this life
-}
+// Wire shapes for Hopper, mirroring the hopSnapshot / hopRaceDTO structs in
+// internal/game/hopper.go. The sim is client-side now (see sim.ts), so the
+// server frame carries only the shared scoreboard: a round generation the client
+// watches to (re)seed its local sim, the phase, the winner, and the race table.
 
 export interface HopRace {
   s: number;
@@ -20,32 +9,15 @@ export interface HopRace {
   lvl: number;
   h: number; // home slots filled on the current level
   score: number;
-  fin: boolean;
-  dead: boolean;
-}
-
-export interface HopSnapshot {
-  t: "state";
-  k: number; // obstacle-time tick
-  hz: number;
-  ph: "lobby" | "play" | "over";
-  win: number;
-  me?: HopMe;
-  race: HopRace[];
-}
-
-// HopHud is the low-frequency slice the React HUD renders (see net.ts); the
-// canvas reads the full snapshot from a ref instead.
-export interface HopHud {
-  ph: "lobby" | "play" | "over";
-  win: number;
-  race: HopRace[];
-  lvl: number;
   lives: number;
-  score: number;
-  homes: boolean[];
-  tl: number;
-  alive: boolean;
   fin: boolean;
   dead: boolean;
+}
+
+export interface HopWire {
+  t: "state";
+  ph: "lobby" | "play" | "over";
+  gen: number; // bumped on each start; a change means "reseed your sim"
+  win: number; // winning seat once ph === "over"
+  race: HopRace[];
 }
