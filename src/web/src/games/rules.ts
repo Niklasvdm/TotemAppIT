@@ -158,6 +158,20 @@ export const GAME_RULES: Record<string, GameRules> = {
     ],
     example: "You draw a -2 from the deck and swap it over a face-down card: your total drops and the replaced card goes to the discard, face-up, for the next player.",
   },
+  hopper: {
+    icon: "🐸",
+    title: "Hopper",
+    players: "1–8 players, race",
+    summary: "A realtime road-and-river crossing: hop your frog to the home slots before the traffic or the water gets you.",
+    steps: [
+      "Everyone races across the same levels at the same time, each on their own board.",
+      "Hop with the arrow keys or WASD: cross the road dodging traffic, then the river by riding logs (don't fall in).",
+      "Fill every home slot at the top to clear the level and move to the next, harder one.",
+      "A hit, a dunk, or running out of time costs a life; lose them all and you're out.",
+      "Score from forward progress, filled slots and time bonuses. Highest score when everyone's done wins.",
+    ],
+    example: "On the river, land on a drifting log and it carries you sideways — ride it, then hop off before it leaves the screen.",
+  },
   questions: {
     icon: "💬",
     title: "Questions",

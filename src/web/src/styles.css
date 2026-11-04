@@ -1185,3 +1185,33 @@ button.gcard:disabled { cursor: default; opacity: .9; }
   content: "18+"; position: absolute; top: 3px; right: 3px;
   font-size: .5rem; font-weight: 800; color: #fff; opacity: .9;
 }
+
+/* --- Hopper (realtime frog crossing) ------------------------------------- */
+.hop-room { display: flex; flex-direction: column; gap: .6rem; position: relative; }
+.hop-hud { display: flex; align-items: center; gap: 1rem; padding: .4rem .8rem; flex-wrap: wrap; font-weight: 600; }
+.hop-timer { flex: 1; min-width: 60px; height: 8px; border-radius: 4px; background: rgba(0,0,0,.18); overflow: hidden; }
+.hop-timer > span { display: block; height: 100%; background: #e0a53c; transition: width .25s linear; }
+.hop-stage { display: flex; gap: .8rem; align-items: flex-start; }
+.hop-canvas { flex: 1; width: 100%; aspect-ratio: 15 / 9; background: #1d3d1d; border-radius: 12px; touch-action: none; min-height: 220px; }
+.hop-race { width: 12rem; flex: none; padding: .5rem .7rem; }
+.hop-race h4 { margin: .1rem 0 .4rem; font-size: .75rem; text-transform: uppercase; letter-spacing: .06em; opacity: .6; }
+.hop-race ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: .25rem; }
+.hop-race li { display: flex; justify-content: space-between; gap: .4rem; font-size: .78rem; padding: .15rem .3rem; border-radius: 6px; }
+.hop-race li.you { background: rgba(125,219,74,.18); font-weight: 700; }
+.hop-race-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hop-race-stat { flex: none; opacity: .85; }
+.hop-standings { text-align: left; margin: .4rem 0; padding-left: 1.2rem; }
+.hop-standings li.win { font-weight: 800; color: #e0a53c; }
+/* touch d-pad: a cross, only on coarse-pointer devices */
+.hop-pad { display: none; }
+.hop-pad .game-dpad { position: absolute; width: 3rem; height: 3rem; font-size: 1.2rem; border-radius: 10px; }
+.hop-pad .up { left: 4rem; bottom: 7rem; }
+.hop-pad .down { left: 4rem; bottom: 1rem; }
+.hop-pad .left { left: .5rem; bottom: 4rem; }
+.hop-pad .right { left: 7.5rem; bottom: 4rem; }
+@media (hover: none) and (pointer: coarse) { .hop-pad { display: block; } }
+@media (max-width: 640px) {
+  .hop-stage { flex-direction: column; }
+  .hop-race { width: 100%; }
+}
+
