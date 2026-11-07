@@ -150,8 +150,23 @@ func (g *hopperGame) Command(seat int, isHost bool, raw []byte) {
 		g.checkOver()
 		g.broadcast()
 	case MsgStart, MsgRestart:
-		if !isHost || g.phase == hopPlay {
+		if !isHost {
 			return
+		}
+		if g.phase == hopPlay {
+			// A restart from the host's game-over screen can arrive before their own
+			// "dead" progress does, while the round still looks live to us. Honour it
+			// only when nobody else is still racing (so a fresh game does not abort
+			// another seat's run); start() then resets every seat, so we mutate nothing
+			// here and an alive host's stray restart cannot kill their own run.
+			if msg.T != MsgRestart {
+				return
+			}
+			for s2, p2 := range g.players {
+				if s2 != seat && !p2.fin && !p2.dead && !g.gone[s2] {
+					return // someone else is still hopping; leave the round alone
+				}
+			}
 		}
 		slog.Debug("hopper start", "event", "cmd", "game", "hopper", "seat", seat, "cmd", msg.T)
 		g.start()

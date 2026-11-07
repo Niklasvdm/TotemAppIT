@@ -1,9 +1,10 @@
 ---
 link: https://github.com/Niklasvdm/TotemAppIT
-version: 0.30.2
+version: 0.31.1
 relate to:
   - "[[TotemApp-IT]]"
-modified: 2026-10-25T18:00:00
+  - "[[TotemApp-IT-Hopper]]"
+modified: 2026-11-06T12:00:00
 ---
 
 ```table-of-contents
@@ -527,7 +528,7 @@ Every game reuses the whole engine; the per-game notes below are **all it adds**
 - **Server = lobby + scoreboard:** `hopperGame` is event-driven (`TickHz 0`). It holds a **generation** counter (bumped on each `start`; the client watches it to reseed its sim), relays each client's reported progress (`{lvl, h, score, lives, fin, dead}`) into a per-seat **race table** broadcast to everyone, and decides when the race is over (all present players finished or dead) and the winner (top score). A dropped (`gone`) seat no longer blocks the finish.
 - **Sim state (client):** a frog (`fx` float column so it can ride a drifting log, `row`), lives, score, level, filled home slots, a per-life timer, and alive/respawn/finished/dead flags. Water lanes carry the frog (drift = log speed); falling in, getting hit, going off the edge, or timing out costs a life. **Trade-off:** the client is trusted for its own score; acceptable for a party race.
 - **Flow:** `start` (host) → cross levels; fill every home slot → next level; clear the last level → finished; lose all lives → out. `over` when every player is finished or dead; winner is the top score.
-- **File:** `hopper.go` (relay, 5 tests). **Client:** `hopper/` (`sim.ts` the simulation + 8 vitest cases, `GameRoom.tsx` canvas + rAF loop driving the sim over the shared `useRoom`, `levels.ts` the level set). Generic Frogger look (no totem theming), original name (not the Konami trademark).
+- **File:** `hopper.go` (relay, 5 tests). **Client:** `hopper/` (`sim.ts` the simulation + 8 vitest cases, `GameRoom.tsx` canvas + rAF loop driving the sim over the shared `useRoom`, `levels.ts` the level set). Generic Frogger look (no totem theming), original name (not the Konami trademark). The full design, the client-side rationale and the procedural-vs-sprite art decision are in the dedicated [[TotemApp-IT-Hopper]] doc ([docs/hopper-architecture.md](hopper-architecture.md)).
 
 ### Shithead — card shedding
 - **Players / type:** 2+ (adds a 52-card deck per 6 players). **Engine:** event-driven.

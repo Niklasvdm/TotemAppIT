@@ -84,6 +84,44 @@ func TestHopperOverWhenAllDoneAndWinnerByScore(t *testing.T) {
 	}
 }
 
+func restart(g *hopperGame, seat int, isHost bool) {
+	raw, _ := json.Marshal(map[string]any{"t": MsgRestart})
+	g.Command(seat, isHost, raw)
+}
+
+// A solo host clicking "Play again" from their game-over screen may send restart
+// before their own "dead" progress lands, so the server still sees the round as
+// live. The restart must end the round and reseed, not be dropped.
+func TestHopperRestartDuringPlaySoloReseeds(t *testing.T) {
+	g, _ := startedHopper(t, 1)
+	gen := g.gen
+	restart(g, 0, true) // host clicks before any "dead" progress arrives
+	if g.phase != hopPlay {
+		t.Fatalf("solo restart should start a fresh game: phase %q, want play", g.phase)
+	}
+	if g.gen == gen {
+		t.Fatalf("restart should bump gen to reseed the round")
+	}
+	if p := g.players[0]; p.dead || p.lives != hopStartLives {
+		t.Fatalf("restarted seat should be fresh: %+v", p)
+	}
+}
+
+// A restart from a dead host must not abort a round where another seat is still
+// racing.
+func TestHopperRestartDuringPlayIgnoredWhileOthersRace(t *testing.T) {
+	g, _ := startedHopper(t, 2)
+	gen := g.gen
+	progress(g, 0, 1, 0, 50, 0, false, true) // seat 0 out of lives
+	restart(g, 0, true)                      // host clicks Play again
+	if g.phase != hopPlay {
+		t.Fatalf("seat 1 still racing; round must stay live: phase %q", g.phase)
+	}
+	if g.gen != gen {
+		t.Fatalf("round must not reseed while another seat races")
+	}
+}
+
 func TestHopperGoneSeatDoesNotBlockOver(t *testing.T) {
 	g, _ := startedHopper(t, 2)
 	g.Dropped(1) // seat 1's socket dropped, seat held
