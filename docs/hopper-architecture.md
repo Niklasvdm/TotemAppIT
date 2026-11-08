@@ -1,6 +1,6 @@
 ---
 link: https://github.com/Niklasvdm/TotemAppIT
-version: 0.32.0
+version: 0.33.0
 relate to:
   - "[[TotemApp-IT]]"
   - "[[TotemApp-IT-Games]]"
