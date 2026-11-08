@@ -62,6 +62,13 @@ function blitFit(ctx: CanvasRenderingContext2D, im: HTMLImageElement, x: number,
   ctx.restore();
 }
 
+// initialRender is the zeroed render-state the loop starts from: the frog's eased screen
+// position, the camera, and the hop-animation clock. It lives in one place so the init
+// value and the per-round reset (on a fresh gen) can never drift apart.
+function initialRender() {
+  return { fx: 0, row: 0, lvl: 0, cam: 0, camX: 0, hopStart: 0, faceRot: 0, sx: 0, sy: 0 };
+}
+
 // progressSig is the small, discrete slice we report to the server; we only send
 // when it changes (plus a slow heartbeat), never per frame.
 function progressSig(s: Sim): string {
@@ -79,7 +86,7 @@ export function HopperRoom({ code, name, onLeave, seatKey = "" }: { code: string
   const sim = useRef<Sim>(newSim());
   // sx/sy: the frog's last on-screen centre in CSS px, so tap-to-move is judged relative
   // to where the frog actually is (the camera scrolls it off the canvas centre).
-  const render = useRef({ fx: 0, row: 0, lvl: 0, cam: 0, camX: 0, hopStart: 0, faceRot: 0, sx: 0, sy: 0 });
+  const render = useRef(initialRender());
   const genSeen = useRef(-1);
   const sentSig = useRef("");
   const sentAt = useRef(0);
@@ -174,7 +181,7 @@ export function HopperRoom({ code, name, onLeave, seatKey = "" }: { code: string
           genSeen.current = v.gen;
           sim.current = newSim();
           sentSig.current = "";
-          render.current = { fx: 0, row: 0, lvl: 0, cam: 0, camX: 0, hopStart: 0, faceRot: 0, sx: 0, sy: 0 };
+          render.current = initialRender();
           report(sim.current, true);
         } else {
           const before = progressSig(s);
@@ -355,19 +362,25 @@ export function HopperRoom({ code, name, onLeave, seatKey = "" }: { code: string
     return <div className="game-room">{bar}<WrongGameNotice actual={g.game} code={code} onLeave={onLeave} /></div>;
   }
   if (g.status === "closed") {
-    return <div className="game-room">{bar}<div className="panel game-notice"><h3>Disconnected</h3><button className="game-btn" onClick={onLeave}>{t("gameBack")}</button></div></div>;
+    return <div className="game-room">{bar}<div className="panel game-notice"><h3>{t("gameDisconnected")}</h3><button className="game-btn" onClick={onLeave}>{t("gameBack")}</button></div></div>;
   }
   if (!v) {
     return <div className="game-room">{bar}<p className="muted-note" style={{ padding: "1rem" }}>{g.status === "reconnecting" ? "Reconnecting…" : t("loading")}</p></div>;
   }
 
   const isHost = g.you >= 0 && g.you === g.host;
-  const me = v.race.find((r) => r.s === g.you);
+  // The race table can arrive as JSON null (empty slice) — guard it once so the reads below
+  // never hit .find/.some/.map on null (the recurring white-screen bug).
+  const race = v.race ?? [];
+  const me = race.find((r) => r.s === g.you);
   const lvl = LEVELS[me?.lvl ?? 0] ?? LEVELS[0];
   const s = sim.current;
   // Someone else still hopping? Only then is a dead player really spectating; solo
   // (or last to fall) gets a plain "game over" while the server flips the round to "over".
-  const othersRacing = v.race.some((r) => r.s !== g.you && !r.dead && !r.fin);
+  // A seat whose socket dropped (gone in the roster) is NOT racing, even if its last race row
+  // still shows it alive, so dying alongside only-gone opponents never strands you spectating.
+  const gone = (seat: number) => !!g.roster.find((e) => e.s === seat)?.gone;
+  const othersRacing = v.ph === "play" && race.some((r) => r.s !== g.you && !r.dead && !r.fin && !gone(r.s));
 
   return (
     <div className="game-room hop-room">
@@ -385,7 +398,7 @@ export function HopperRoom({ code, name, onLeave, seatKey = "" }: { code: string
 
       <div className="hop-stage">
         <canvas ref={canvasRef} className="game-canvas hop-canvas" onPointerDown={onCanvasTap} />
-        {v.ph === "play" && <RaceBoard race={v.race} you={g.you} />}
+        {v.ph === "play" && <RaceBoard race={race} you={g.you} />}
       </div>
 
       {/* overlays */}
@@ -404,7 +417,7 @@ export function HopperRoom({ code, name, onLeave, seatKey = "" }: { code: string
       {v.ph === "play" && s.dead && (
         <div className="game-overlay"><div className="panel">
           <h3>Out of lives</h3>
-          <p className="muted-note">{othersRacing ? "Watching the rest of the race…" : `Game over. Score ${s.score}.`}</p>
+          <p className="muted-note">{othersRacing ? t("hopWatchingRace") : t("hopGameOver", { score: s.score })}</p>
           {!othersRacing && isHost && (
             <button className="game-btn" onClick={() => g.send({ t: "restart" })}>{t("gamePlayAgain")}</button>
           )}
@@ -418,7 +431,7 @@ export function HopperRoom({ code, name, onLeave, seatKey = "" }: { code: string
           <div className="panel">
             <h3>Final standings</h3>
             <ol className="hop-standings">
-              {[...v.race].sort((a, b) => b.score - a.score).map((r) => (
+              {[...race].sort((a, b) => b.score - a.score).map((r) => (
                 <li key={r.s} className={r.s === v.win ? "win" : ""}>
                   {r.n} — ⭐ {r.score} {r.fin ? "🏁" : `Lv${r.lvl + 1}`} {r.dead ? "💀" : ""}
                 </li>
@@ -429,7 +442,7 @@ export function HopperRoom({ code, name, onLeave, seatKey = "" }: { code: string
         </div>
       )}
 
-      {v.ph === "play" && <p className="hop-taphint muted-note">Tap a direction to hop · arrow keys / WASD on desktop</p>}
+      {v.ph === "play" && <p className="hop-taphint muted-note">{t("hopTapHint")}</p>}
     </div>
   );
 }
@@ -473,7 +486,7 @@ function HopperDebug({ g, v, sim }: { g: Room<HopWire>; v: HopWire; sim: Mutable
       <div className="nethud-row"><span>Lv {s.level + 1}/{LEVELS.length} · {stateTag}</span><span>fx {s.fx.toFixed(2)} · row {s.row}/{lvl.lanes.length - 1}</span></div>
       <div className="nethud-row"><span>lives {s.lives} · score {s.score}</span><span>homes {s.homesDone}/{s.homes.length} · time {s.timeLeft.toFixed(1)}s</span></div>
       <div className="nethud-title">race (server scoreboard)</div>
-      {v.race.map((r) => (
+      {(v.race ?? []).map((r) => (
         <div key={r.s} className="nethud-row">
           <span>#{r.s} {r.n}{r.s === g.you ? " (you)" : ""}{r.s === v.win && v.ph === "over" ? " 👑" : ""}</span>
           <span>Lv{r.lvl + 1}·{r.h} · ⭐{r.score} · ❤{r.lives}{r.fin ? " 🏁" : ""}{r.dead ? " 💀" : ""}</span>

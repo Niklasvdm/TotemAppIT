@@ -1,16 +1,20 @@
 import { useState } from "react";
+import { useTranslation } from "react-i18next";
 import { reportAnimal, type ReportReason } from "../api";
 
-const REASONS: { value: ReportReason; label: string }[] = [
-  { value: "incorrect", label: "Something is wrong / inaccurate" },
-  { value: "unknown", label: "Too obscure / nobody knows it" },
-  { value: "poor_description", label: "Poor or missing description" },
-  { value: "other", label: "Other" },
+// Reason labels are i18n keys, resolved with t() at render (REASONS itself is module-level,
+// so it cannot call the hook directly).
+const REASONS: { value: ReportReason; key: string }[] = [
+  { value: "incorrect", key: "reportReasonIncorrect" },
+  { value: "unknown", key: "reportReasonUnknown" },
+  { value: "poor_description", key: "reportReasonPoor" },
+  { value: "other", key: "reportReasonOther" },
 ];
 
 // A prominent red flag in the top-right corner of the animal page. Many of these
 // are very Flemish-specific animals, so readers can flag the odd ones.
 export default function ReportBox({ slug }: { slug: string }) {
+  const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   const [reason, setReason] = useState<ReportReason>("unknown");
   const [note, setNote] = useState("");
@@ -34,8 +38,8 @@ export default function ReportBox({ slug }: { slug: string }) {
       <button
         className="report-flag"
         onClick={() => setOpen(true)}
-        title="Report this animal"
-        aria-label="Report this animal"
+        title={t("reportAnimalFlag")}
+        aria-label={t("reportAnimalFlag")}
       >
         ⚑
       </button>
@@ -43,47 +47,47 @@ export default function ReportBox({ slug }: { slug: string }) {
       {open && (
         <div className="modal-overlay" onClick={() => setOpen(false)}>
           <div className="modal report-modal" onClick={(e) => e.stopPropagation()}>
-            <button className="modal-close" onClick={() => setOpen(false)} aria-label="close">
+            <button className="modal-close" onClick={() => setOpen(false)} aria-label={t("modalClose")}>
               ✕
             </button>
 
             {state === "done" ? (
               <div className="feedback-done">
-                <h2 className="report-title">⚑ Thanks</h2>
-                <p>Sent for review.</p>
+                <h2 className="report-title">⚑ {t("reportThanks")}</h2>
+                <p>{t("reportSent")}</p>
                 <button className="danger-btn" onClick={() => setOpen(false)}>
-                  Close
+                  {t("reportClose")}
                 </button>
               </div>
             ) : (
               <form onSubmit={submit}>
-                <h2 className="report-title">⚑ Report this animal</h2>
+                <h2 className="report-title">⚑ {t("reportAnimalTitle")}</h2>
                 <p className="muted-note">
-                  Something off about this totem? Lots of these are very Flemish-specific.
+                  {t("reportAnimalIntro")}
                 </p>
                 <label className="field">
-                  <span>What's wrong?</span>
+                  <span>{t("reportWhat")}</span>
                   <select value={reason} onChange={(e) => setReason(e.target.value as ReportReason)}>
                     {REASONS.map((r) => (
                       <option key={r.value} value={r.value}>
-                        {r.label}
+                        {t(r.key)}
                       </option>
                     ))}
                   </select>
                 </label>
                 <label className="field">
-                  <span>Details (optional)</span>
+                  <span>{t("reportDetails")}</span>
                   <textarea
                     value={note}
                     maxLength={280}
                     rows={2}
-                    placeholder="Anything that helps…"
+                    placeholder={t("reportAnimalDetailsPh")}
                     onChange={(e) => setNote(e.target.value)}
                   />
                 </label>
                 {state === "error" && <p className="form-error">⚠ {error}</p>}
                 <button className="danger-btn" type="submit" disabled={state === "sending"}>
-                  {state === "sending" ? "Sending…" : "Send report"}
+                  {state === "sending" ? t("reportSending") : t("reportSend")}
                 </button>
               </form>
             )}

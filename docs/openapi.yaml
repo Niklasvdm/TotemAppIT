@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Totem Finder API
-  version: "1.4.0"
+  version: "1.5.0"
   description: >
     Read API for the totem catalogue (animals, traits, similarity, images, emoji),
     two hardened public write endpoints for community feedback (new-animal
@@ -283,10 +283,12 @@ paths:
       description: >
         Opens a new game room and returns its join code. The `game` query param
         picks which game (default `bomberman`). Creating a room allocates a
-        server-side goroutine, so it is rate limited to 20 requests/minute per IP.
-        Idle rooms are reaped automatically. No request body. Join the returned
-        code over the WebSocket endpoint; the message protocol after the handshake
-        is game-specific.
+        server-side goroutine, so it is rate limited to 20 requests/minute per IP,
+        and one client may hold at most 10 rooms open at once (a further `429` with
+        a distinct message once that concurrent cap is reached, until one of its
+        rooms is closed or reaped). Idle rooms are reaped automatically. No request
+        body. Join the returned code over the WebSocket endpoint; the message
+        protocol after the handshake is game-specific.
       operationId: createRoom
       parameters:
         - name: game
@@ -419,6 +421,12 @@ paths:
         further 8 KiB guard in the engine. The per-game command and view shapes are
         the authoritative contract and live in `src/internal/game/protocol.go` and
         `src/web/src/games/types.ts` (not modelled here; see the `games` tag note).
+
+        The upgrade handshake is rate limited per IP (fixed window, 60/minute) on top
+        of the WAF, the same limiter that fronts the write endpoints; exceeding it is
+        a pre-upgrade `429`. A `state` frame never sends a JSON `null` for a list field
+        (an empty collection is `[]`), so clients can always `.map`/`.length` a view
+        array without a nil guard.
       operationId: gameWebSocket
       parameters:
         - name: code
@@ -460,6 +468,7 @@ paths:
           description: >
             Origin not allowed (cross-origin WebSocket refused). This one is still a
             pre-upgrade HTTP error, written by `websocket.Accept` before the handshake.
+        "429": { $ref: "#/components/responses/RateLimited" }
 
 components:
   parameters:

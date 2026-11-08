@@ -10,6 +10,10 @@ import { CrawlerTileCell } from "./tilecell";
 // turns every legal frontier cell into a drop-zone with a tile ghost.
 export function CrawlerMap({ v, focus, lay, debug, spriteFor, highlight, combat, ally, snatch, onAvatar, onPickup, onReopenShop }: { v: CrView; focus: { x: number; y: number } | null; lay: LayState | null; debug?: boolean; spriteFor: SpriteFor; highlight?: string | null; combat?: CrCombat | null; ally?: CrAllyAct | null; snatch?: CrSnatch | null; onAvatar?: () => void; onPickup?: (square: number) => void; onReopenShop?: (tileId: number) => void }) {
   const scrollRef = useRef<HTMLDivElement>(null);
+  // These can serialise as JSON null for an empty slice; guard once so the reads below never
+  // hit .length/.map/.find/.some on null (the recurring white-screen bug).
+  const tiles = v.tiles ?? [];
+  const frontiers = v.frontiers ?? [];
   // Keep the focus cell IN VIEW as the map grows / you move, but do not recentre on every
   // step: only nudge (smoothly) when it drifts outside a comfortable inner box. Hard-centring
   // on each move made the whole map jump around, and it fought manual panning.
@@ -27,7 +31,7 @@ export function CrawlerMap({ v, focus, lay, debug, spriteFor, highlight, combat,
     if (er.top < cr.top + my) dy = er.top - (cr.top + my);
     else if (er.bottom > cr.bottom - my) dy = er.bottom - (cr.bottom - my);
     if (dx || dy) c.scrollBy({ left: dx, top: dy, behavior: "smooth" });
-  }, [focus?.x, focus?.y, v.tiles.length]);
+  }, [focus?.x, focus?.y, tiles.length]);
 
   // Drag-to-pan with the mouse (touch already pans natively). A small movement threshold tells
   // a pan from a click, and a real drag suppresses the click that would otherwise lay a tile
@@ -59,7 +63,7 @@ export function CrawlerMap({ v, focus, lay, debug, spriteFor, highlight, combat,
     if (dragged.current) { e.stopPropagation(); e.preventDefault(); dragged.current = false; }
   };
 
-  const coords = [...v.tiles.map((t) => [t.x, t.y]), ...v.frontiers.map((f) => [f.x, f.y])];
+  const coords = [...tiles.map((t) => [t.x, t.y]), ...frontiers.map((f) => [f.x, f.y])];
   if (lay) lay.options.forEach((o) => coords.push([o.x, o.y]));
   if (coords.length === 0) return null;
   const xs = coords.map((c) => c[0]);
@@ -67,8 +71,8 @@ export function CrawlerMap({ v, focus, lay, debug, spriteFor, highlight, combat,
   const minX = Math.min(...xs), maxX = Math.max(...xs);
   const minY = Math.min(...ys), maxY = Math.max(...ys);
   const cols = maxX - minX + 1;
-  const tileAt = (x: number, y: number) => v.tiles.find((t) => t.x === x && t.y === y);
-  const frontierAt = (x: number, y: number) => v.frontiers.some((f) => f.x === x && f.y === y);
+  const tileAt = (x: number, y: number) => tiles.find((t) => t.x === x && t.y === y);
+  const frontierAt = (x: number, y: number) => frontiers.some((f) => f.x === x && f.y === y);
   const layAt = (x: number, y: number) => (lay ? lay.options.filter((o) => o.x === x && o.y === y) : []);
   // Show the per-cell rotate button only when the drawn tile actually has more than one legal
   // orientation to cycle through (a cross or a fully-constrained spot has just one).

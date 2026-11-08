@@ -33,7 +33,7 @@ export function RoomBar({
 
   return (
     <div className="game-bar panel">
-      <button className="game-code game-code-copy" onClick={copy} title="Copy room code">
+      <button className="game-code game-code-copy" onClick={copy} title={t("gameCopyCode")}>
         <small>
           {t("gameRoomCode")} {copied ? "✓" : "📋"}
         </small>

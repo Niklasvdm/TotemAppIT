@@ -345,7 +345,7 @@ function CrawlerRoom({
     return () => window.removeEventListener("keydown", onKey);
   }, [v, g, sel, layRot]);
   // Flash when your health drops (your totem takes damage).
-  const myHp = g.view ? g.view.heroes.find((h) => h.s === g.view!.you)?.health : undefined;
+  const myHp = g.view ? g.view.heroes?.find((h) => h.s === g.view!.you)?.health : undefined;
   const hpLost = useLossPulse(myHp);
   const bar = <RoomBar code={code} title={t("gameCrawler")} infoSlug="crawler" gameSlug="crawler" onLeave={onLeave} />;
   if (g.game && g.game !== "crawler") {
@@ -357,7 +357,7 @@ function CrawlerRoom({
       <div className="game-room">
         {bar}
         <div className="panel game-notice">
-          <h3>Disconnected</h3>
+          <h3>{t("gameDisconnected")}</h3>
           <p className="muted-note">{g.closeReason ?? "Connection lost."}</p>
           <div className="cr-action-row">
             <button className="game-btn" onClick={() => g.reconnect()}>Reconnect</button>
@@ -379,9 +379,13 @@ function CrawlerRoom({
   }
 
   const isHost = g.you >= 0 && g.you === g.host;
-  const me = v.heroes.find((h) => h.s === v.you);
+  // These core arrays can serialise as JSON null for an empty slice; guard them once so the
+  // render reads below never hit .find/.map/.filter on null (the recurring white-screen bug).
+  const heroes = v.heroes ?? [];
+  const tiles = v.tiles ?? [];
+  const me = heroes.find((h) => h.s === v.you);
   const myTurn = v.ph === "playing" && v.turn === v.you;
-  const nameOf = (s: number) => v.heroes.find((h) => h.s === s)?.n ?? "?";
+  const nameOf = (s: number) => heroes.find((h) => h.s === s)?.n ?? "?";
 
   // Tap-to-attack: clicking a monster on the board selects it and shows a ⚔
   // button; the ⚔ spends your lowest die that can beat its (effective) Armour. Mirrors the
@@ -404,7 +408,7 @@ function CrawlerRoom({
 
   // Tap an ally pawn on your tile: revive a downed ally, Brace/Mend a standing one, or begin a
   // Carry (then the arrows move them). Mirrors the enemy tap-to-attack.
-  const myTileNow = me ? v.tiles.find((ti) => ti.id === me.tile) : undefined;
+  const myTileNow = me ? tiles.find((ti) => ti.id === me.tile) : undefined;
   const allyAct = (h: typeof v.heroes[number]): "revive" | "brace" | "mend" | "carry" | null => {
     if (!me || !myTurn || v.step !== "spend" || me.downed) return null;
     if (h.s === me.s || h.tile !== me.tile) return null;
@@ -427,7 +431,7 @@ function CrawlerRoom({
     if (lo >= 0) g.send({ t: "spend", die: lo, action: sp, ally: h.s });
   };
   // keep carry armed only while the carried ally is still a valid target on your tile
-  const carryValid = carryAlly != null && !!me && v.heroes.some((h) => h.s === carryAlly && h.alive && !h.downed && h.tile === me.tile);
+  const carryValid = carryAlly != null && !!me && heroes.some((h) => h.s === carryAlly && h.alive && !h.downed && h.tile === me.tile);
   const ally = myTurn && v.step === "spend" && !!me && !me.downed
     ? { act: allyAct, onTap: tapAlly, carrying: carryValid ? carryAlly : null }
     : null;
@@ -463,9 +467,9 @@ function CrawlerRoom({
   };
   // Where to keep the board scrolled: a move-triggered lay centres the one cell you
   // stepped onto; a proactive LAY-phase lay and a normal turn centre on your own tile.
-  const myTile = me ? v.tiles.find((ti) => ti.id === me.tile) : undefined;
+  const myTile = me ? tiles.find((ti) => ti.id === me.tile) : undefined;
   // Portals: a hero on a portal tile's centre may teleport to any other portal.
-  const allPortals = v.tiles.filter((ti) => ti.kind === "portal").slice().sort((a, b) => a.id - b.id);
+  const allPortals = tiles.filter((ti) => ti.kind === "portal").slice().sort((a, b) => a.id - b.id);
   const portalNo = (id: number) => allPortals.findIndex((p) => p.id === id) + 1;
   const onPortalCenter = !!me && !!myTile && myTile.kind === "portal" && me.square === 4;
   const portalDests = me ? allPortals.filter((ti) => ti.id !== me.tile) : [];
@@ -480,7 +484,7 @@ function CrawlerRoom({
         <div className="mind-lobby">
           <p className="muted-note">1–6 heroes, co-op. Roll dice, spend them, explore tiles, and beat the boss before the stack runs out.</p>
           <ul className="mind-players">
-            {v.heroes.map((h) => (
+            {heroes.map((h) => (
               <li key={h.s} className={h.gone ? "gone" : ""}>
                 🧭 {h.n} · {h.totem}
                 {h.s === v.you ? " (you)" : ""}
@@ -492,7 +496,7 @@ function CrawlerRoom({
             <select
               id="cr-totem"
               className="trait-search"
-              value={v.heroes.find((h) => h.s === v.you)?.totem ?? "bever"}
+              value={heroes.find((h) => h.s === v.you)?.totem ?? "bever"}
               onChange={(e) => {
                 g.send({ t: "totem", totem: e.target.value });
                 localStorage.setItem("totem-crawler-totem", e.target.value);
@@ -655,7 +659,7 @@ function CrawlerRoom({
             ))}
             {/* teammates, so you can see what they hold and whose turn it is */}
             <div className="cr-rail-mates">
-              {v.heroes.filter((h) => h.s !== v.you).map((h) => (
+              {heroes.filter((h) => h.s !== v.you).map((h) => (
                 <HeroCard key={h.s} h={h} you={v.you} turn={v.turn} />
               ))}
             </div>

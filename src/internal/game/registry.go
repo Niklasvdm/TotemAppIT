@@ -19,7 +19,14 @@ const (
 	// bytes modulo the alphabet introduces no bias.
 	codeAlphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 
-	maxRooms     = 200
+	maxRooms = 200
+
+	// maxRoomsPerIP caps how many rooms one client may hold open at once. The
+	// global maxRooms alone lets a single IP (or two) grab the whole pool and
+	// lock everyone else out, since creation is cheap and rooms live until they
+	// idle out; this bounds any one client's share of the pool.
+	maxRoomsPerIP = 10
+
 	reapInterval = 30 * time.Second
 )
 
@@ -36,13 +43,20 @@ func SetRoomIdleTimeout(d time.Duration) {
 	}
 }
 
-// ErrTooManyRooms is returned when the registry is at capacity.
+// ErrTooManyRooms is returned when the registry is at global capacity.
 var ErrTooManyRooms = errors.New("too many open rooms")
+
+// ErrTooManyRoomsForIP is returned when one client already holds maxRoomsPerIP
+// rooms open. Distinct from ErrTooManyRooms so the caller can tell the client
+// "you have too many open" (a 429) apart from "the server is full" (a 503).
+var ErrTooManyRoomsForIP = errors.New("too many open rooms for this client")
 
 // Registry maps room codes to live rooms and reaps the ones nobody is in.
 type Registry struct {
 	mu    sync.Mutex
 	rooms map[string]*Room
+	owner map[string]string // room code -> creator IP (absent for unknown-IP creators)
+	perIP map[string]int    // creator IP -> number of rooms it currently holds
 
 	stop     chan struct{}
 	stopOnce sync.Once
@@ -50,14 +64,23 @@ type Registry struct {
 
 // NewRegistry starts a registry and its reaper. Call Close to shut it down.
 func NewRegistry() *Registry {
-	reg := &Registry{rooms: map[string]*Room{}, stop: make(chan struct{})}
+	reg := &Registry{
+		rooms: map[string]*Room{},
+		owner: map[string]string{},
+		perIP: map[string]int{},
+		stop:  make(chan struct{}),
+	}
 	go reg.reap()
 	return reg
 }
 
-// Create opens a room running the named game with a fresh code. It errors if the
-// game slug is unknown or the registry is at capacity.
-func (reg *Registry) Create(gameSlug string) (*Room, error) {
+// Create opens a room running the named game with a fresh code. ownerIP is the
+// creating client's IP (as the rate limiter sees it); it is used only to enforce
+// the per-IP room cap and may be "" when no trusted client IP is known (then the
+// room is not counted against any bucket). It errors if the game slug is unknown,
+// the registry is at global capacity (ErrTooManyRooms), or this client already
+// holds maxRoomsPerIP rooms (ErrTooManyRoomsForIP).
+func (reg *Registry) Create(gameSlug, ownerIP string) (*Room, error) {
 	reg.mu.Lock()
 	defer reg.mu.Unlock()
 
@@ -66,6 +89,9 @@ func (reg *Registry) Create(gameSlug string) (*Room, error) {
 	}
 	if len(reg.rooms) >= maxRooms {
 		return nil, ErrTooManyRooms
+	}
+	if ownerIP != "" && reg.perIP[ownerIP] >= maxRoomsPerIP {
+		return nil, ErrTooManyRoomsForIP
 	}
 	// Codes are random, not sequential, so a collision just means drawing again.
 	for attempt := 0; attempt < 20; attempt++ {
@@ -78,9 +104,28 @@ func (reg *Registry) Create(gameSlug string) (*Room, error) {
 			return nil, err
 		}
 		reg.rooms[code] = r
+		if ownerIP != "" {
+			reg.owner[code] = ownerIP
+			reg.perIP[ownerIP]++
+		}
 		return r, nil
 	}
 	return nil, ErrTooManyRooms
+}
+
+// releaseOwner drops a room's contribution to its creator's per-IP count. The
+// caller must hold reg.mu. A no-op for a room with no recorded owner.
+func (reg *Registry) releaseOwner(code string) {
+	ip, ok := reg.owner[code]
+	if !ok {
+		return
+	}
+	delete(reg.owner, code)
+	if reg.perIP[ip] <= 1 {
+		delete(reg.perIP, ip)
+	} else {
+		reg.perIP[ip]--
+	}
 }
 
 // delete removes a room from the registry and closes it. Called when a room empties via a
@@ -91,6 +136,7 @@ func (reg *Registry) delete(code string) {
 	r, ok := reg.rooms[code]
 	if ok {
 		delete(reg.rooms, code)
+		reg.releaseOwner(code)
 	}
 	reg.mu.Unlock()
 	if ok {
@@ -162,6 +208,7 @@ func (reg *Registry) sweep(now time.Time) {
 	reg.mu.Lock()
 	for _, code := range dead {
 		delete(reg.rooms, code)
+		reg.releaseOwner(code)
 	}
 	reg.mu.Unlock()
 }

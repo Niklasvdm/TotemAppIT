@@ -303,6 +303,11 @@ func (g *justOneGame) viewFor(seat int) justOneView {
 	if g.phase == joGuess || revealed {
 		v.Clues = append([]string{}, g.surviving...)
 	}
+	// Outside the guess phase Clues is nil, which marshals to JSON null; the client
+	// does .length/.map on it, so send an empty array instead.
+	if v.Clues == nil {
+		v.Clues = []string{}
+	}
 	connected := map[int]bool{}
 	for _, s := range g.out.Seats() {
 		connected[s] = true

@@ -167,7 +167,7 @@ function DurakRoom({ code, name, onLeave, seatKey = "" }: { code: string; name: 
     return <div className="game-room">{bar}<WrongGameNotice actual={g.game} code={code} onLeave={onLeave} /></div>;
   }
   if (g.status === "closed") {
-    return <div className="game-room">{bar}<div className="panel game-notice"><h3>Disconnected</h3><button className="game-btn" onClick={onLeave}>{t("gameBack")}</button></div></div>;
+    return <div className="game-room">{bar}<div className="panel game-notice"><h3>{t("gameDisconnected")}</h3><button className="game-btn" onClick={onLeave}>{t("gameBack")}</button></div></div>;
   }
   if (!v) {
     return <div className="game-room">{bar}<p className="muted-note" style={{ padding: "1rem" }}>{g.status === "reconnecting" ? "Reconnecting…" : t("loading")}</p></div>;

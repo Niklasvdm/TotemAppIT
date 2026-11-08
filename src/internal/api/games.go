@@ -43,7 +43,11 @@ func (s *Server) createRoom(w http.ResponseWriter, r *http.Request) {
 	if slug == "" {
 		slug = "bomberman"
 	}
-	room, err := s.games.Create(slug)
+	room, err := s.games.Create(slug, clientIP(r))
+	if errors.Is(err, game.ErrTooManyRoomsForIP) {
+		writeErr(w, http.StatusTooManyRequests, "you already have several rooms open; close one before creating another")
+		return
+	}
 	if errors.Is(err, game.ErrTooManyRooms) {
 		writeErr(w, http.StatusServiceUnavailable, "no free game rooms right now")
 		return
@@ -159,6 +163,15 @@ func (s *Server) gameWS(w http.ResponseWriter, r *http.Request) {
 // turn-based socket stays alive through any proxy. A failed ping (dead link) cancels
 // the context via the read/write pumps, so this just returns.
 func gamePingPump(ctx context.Context, conn *websocket.Conn) {
+	// This runs in its own goroutine, outside chi's Recoverer and the room's
+	// safely(): an unrecovered panic here would crash the whole process. Recover,
+	// log, and return cleanly; the caller's deferred CloseNow/cancel tear the
+	// connection down as on any other exit.
+	defer func() {
+		if e := recover(); e != nil {
+			game.VerboseLogger().Error("game ping pump recovered from panic", "event", "panic", "err", e)
+		}
+	}()
 	t := time.NewTicker(gamePingInterval)
 	defer t.Stop()
 	for {
@@ -179,6 +192,15 @@ func gamePingPump(ctx context.Context, conn *websocket.Conn) {
 // gameWritePump forwards the room's frames to the socket until the room hangs
 // up or the socket fails.
 func gameWritePump(ctx context.Context, conn *websocket.Conn, seat *game.Conn) {
+	// Runs in its own goroutine, outside chi's Recoverer and the room's safely(),
+	// so a panic here would otherwise take down the process. Recover and log; the
+	// caller's deferred cancel() unblocks the read pump and CloseNow() hangs up, the
+	// same cleanup the normal exit path relies on.
+	defer func() {
+		if e := recover(); e != nil {
+			game.VerboseLogger().Error("game write pump recovered from panic", "event", "panic", "err", e)
+		}
+	}()
 	for {
 		select {
 		case <-ctx.Done():

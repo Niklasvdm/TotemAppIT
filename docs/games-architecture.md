@@ -1,10 +1,10 @@
 ---
 link: https://github.com/Niklasvdm/TotemAppIT
-version: 0.31.1
+version: 0.33.0
 relate to:
   - "[[TotemApp-IT]]"
   - "[[TotemApp-IT-Hopper]]"
-modified: 2026-11-06T12:00:00
+modified: 2026-11-07T18:00:00
 ---
 
 ```table-of-contents
@@ -252,10 +252,11 @@ note bottom of Reg : No state is shared between rooms.\nA command on A4K9 can on
 
 - **One goroutine per room.** A room owns its `Game` on a single goroutine; all mutation funnels through its `acts` channel. There is no lock and no cross-room pointer, so a command for one room is physically unable to reach another's state. A panic is contained to its room (`Room.safely`).
 - **Codes are the tenant key, and unguessable.** A `CodeLen = 4` code is drawn from `crypto/rand` over a 32-symbol alphabet with the look-alike glyphs removed (no `0`/`O`, no `1`/`I`), because it gets read aloud across a field. That is ~1.05 million codes; collisions on `Create` just redraw. Knowing a code is the only way to address a room.
-- **Capacity cap.** The registry holds at most `maxRooms = 200` rooms; `Create` returns `ErrTooManyRooms` past that. Opening a room allocates a goroutine, so creation is also rate-limited per IP at the HTTP layer.
+- **Capacity cap, global and per client.** The registry holds at most `maxRooms = 200` rooms; `Create` returns `ErrTooManyRooms` past that. On top of the global cap, one client may hold at most `maxRoomsPerIP = 10` rooms open at once (`Create` returns `ErrTooManyRoomsForIP`, surfaced as a `429`), so a single IP (or two) cannot grab the whole pool and lock everyone else out: the per-minute create limiter only slows a burst, it does not bound how many rooms one client accumulates over time. The count is keyed by the same trusted client IP the rate limiter uses, decremented when a room is deleted or reaped; a creator with no known trusted IP (`""`) is not counted. Opening a room also allocates a goroutine, so creation stays rate-limited per IP at the HTTP layer.
 - **Idle reaping.** A background reaper runs every `reapInterval = 30s` and closes any room that has been **empty** longer than `roomIdleTimeout` (default `5m`, set by `TOTEM_ROOM_IDLE_TIMEOUT`), freeing the goroutine and the code. A room with any connected or held seat is never reaped. A room emptied by a **deliberate leave** (a bye, not a dropped socket) skips the wait and is deleted at once (`Room.Leave` calls the registry's remove hook); a drop holds the seat, so the room survives for the reconnect grace.
 - **Per-connection limits.** Each socket has a `maxGameFrame = 512`-byte frame cap and a per-second frame budget (`maxClientMsgRate`, 4× the tick rate), and nicknames are validated server-side. A flooding or oversized client is dropped, not trusted.
-- **Origin-checked upgrade.** The WebSocket upgrade only accepts an `Origin` whose host matches the `Host` the backend sees (same-origin). `TOTEM_ALLOWED_ORIGINS` widens that for the Vite dev proxy only; it is empty in production.
+- **Origin-checked, rate-limited upgrade.** The WebSocket upgrade only accepts an `Origin` whose host matches the `Host` the backend sees (same-origin). `TOTEM_ALLOWED_ORIGINS` widens that for the Vite dev proxy only; it is empty in production. The upgrade handshake is also behind the per-IP fixed-window limiter (60/min, the same limiter as the write endpoints), so a handshake flood or a scripted room-code brute-force is capped before a socket is accepted. A no-`Origin` script bypasses the Origin check but not the limiter.
+- **Pumps recover.** The detached `gameWritePump` / `gamePingPump` goroutines (one pair per connection, outside the room goroutine and chi's recoverer) each `recover()` and log, so a panic in a pump closes that one connection instead of crashing the process. The room dispatcher `room.do` carries a 5s watchdog that logs a stuck command: a goroutine cannot be preempted, so a Command/Tick that loops forever cannot be killed, but it is at least made observable.
 
 **The knobs, in one place**
 
@@ -263,12 +264,15 @@ note bottom of Reg : No state is shared between rooms.\nA command on A4K9 can on
 | --- | --- | --- | --- |
 | `CodeLen` | 4 | `registry.go` | room-code length (32^4 ≈ 1.05M codes) |
 | `maxRooms` | 200 | `registry.go` | process-wide room cap |
+| `maxRoomsPerIP` | 10 | `registry.go` | per-client concurrent room cap (429 past it) |
 | `roomIdleTimeout` | 5 min (default, `TOTEM_ROOM_IDLE_TIMEOUT`) | `registry.go` | how long an empty room is kept before reaping; a deliberate leave deletes an empty room at once |
 | `reapInterval` | 30 s | `registry.go` | how often the reaper runs |
 | `reconnectGrace` | 2 min | `room.go` | how long a dropped seat is held (generous so a phone reload resumes) |
 | resume token | 16 bytes (128-bit) | `room.go` | per-seat reconnect secret, base64url |
 | `maxGameFrame` | 512 B | `api/games.go` | inbound frame size cap |
 | `maxClientMsgRate` | 4 × TickHz | `api/games.go` | per-second inbound frame budget |
+| WS handshake limit | 60/min per IP | `api/api.go` | fixed-window limiter on the `/games/ws` upgrade (shared with the write routes) |
+| `room.do` watchdog | 5 s | `game/room.go` | logs a command/tick that has not returned (a wedge cannot be preempted) |
 
 ## Networking — handshake, protocol, reconnect
 

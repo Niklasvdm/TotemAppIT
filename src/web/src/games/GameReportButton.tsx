@@ -1,17 +1,21 @@
 import { useState } from "react";
+import { useTranslation } from "react-i18next";
 import { reportGame, type GameReportReason } from "../api";
 
-const REASONS: { value: GameReportReason; label: string }[] = [
-  { value: "bug", label: "Something is broken / crashed" },
-  { value: "rules", label: "A rule works wrong" },
-  { value: "unclear", label: "Confusing / hard to understand" },
-  { value: "other", label: "Other" },
+// Reason labels are i18n keys, resolved with t() at render (REASONS itself is module-level,
+// so it cannot call the hook directly).
+const REASONS: { value: GameReportReason; key: string }[] = [
+  { value: "bug", key: "gameReportReasonBug" },
+  { value: "rules", key: "gameReportReasonRules" },
+  { value: "unclear", key: "gameReportReasonUnclear" },
+  { value: "other", key: "reportReasonOther" },
 ];
 
 // A small flag button (for the game bar) that opens a "report a problem" modal
 // for the current game, mirroring the animals' ReportBox. `game` is the backend
 // slug (the-mind, just-one, crawler, …).
 export function GameReportButton({ game, className }: { game: string; className?: string }) {
+  const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   const [reason, setReason] = useState<GameReportReason>("bug");
   const [note, setNote] = useState("");
@@ -41,8 +45,8 @@ export function GameReportButton({ game, className }: { game: string; className?
       <button
         className={className ?? "report-flag"}
         onClick={() => setOpen(true)}
-        title="Report a problem with this game"
-        aria-label="Report a problem with this game"
+        title={t("gameReportFlag")}
+        aria-label={t("gameReportFlag")}
       >
         ⚑
       </button>
@@ -50,47 +54,47 @@ export function GameReportButton({ game, className }: { game: string; className?
       {open && (
         <div className="modal-overlay" onClick={close}>
           <div className="modal report-modal" onClick={(e) => e.stopPropagation()}>
-            <button className="modal-close" onClick={close} aria-label="close">
+            <button className="modal-close" onClick={close} aria-label={t("modalClose")}>
               ✕
             </button>
 
             {state === "done" ? (
               <div className="feedback-done">
-                <h2 className="report-title">⚑ Thanks</h2>
-                <p>Sent for review.</p>
+                <h2 className="report-title">⚑ {t("reportThanks")}</h2>
+                <p>{t("reportSent")}</p>
                 <button className="danger-btn" onClick={close}>
-                  Close
+                  {t("reportClose")}
                 </button>
               </div>
             ) : (
               <form onSubmit={submit}>
-                <h2 className="report-title">⚑ Report a problem</h2>
+                <h2 className="report-title">⚑ {t("gameReportTitle")}</h2>
                 <p className="muted-note">
-                  Something off with this game? Tell us so it can be fixed.
+                  {t("gameReportIntro")}
                 </p>
                 <label className="field">
-                  <span>What's wrong?</span>
+                  <span>{t("reportWhat")}</span>
                   <select value={reason} onChange={(e) => setReason(e.target.value as GameReportReason)}>
                     {REASONS.map((r) => (
                       <option key={r.value} value={r.value}>
-                        {r.label}
+                        {t(r.key)}
                       </option>
                     ))}
                   </select>
                 </label>
                 <label className="field">
-                  <span>Details (optional)</span>
+                  <span>{t("reportDetails")}</span>
                   <textarea
                     value={note}
                     maxLength={280}
                     rows={3}
-                    placeholder="What happened, and what did you expect?"
+                    placeholder={t("gameReportDetailsPh")}
                     onChange={(e) => setNote(e.target.value)}
                   />
                 </label>
                 {state === "error" && <p className="form-error">⚠ {error}</p>}
                 <button className="danger-btn" type="submit" disabled={state === "sending"}>
-                  {state === "sending" ? "Sending…" : "Send report"}
+                  {state === "sending" ? t("reportSending") : t("reportSend")}
                 </button>
               </form>
             )}

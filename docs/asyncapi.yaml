@@ -16,7 +16,7 @@ asyncapi: 3.0.0
 
 info:
   title: Totem Games WebSocket API
-  version: "1.0.0"
+  version: "1.1.0"
   description: >
     One WebSocket per player per room. Create a room over HTTP
     (POST /api/v1/games/rooms, see openapi.yaml), then connect here with the join code.
@@ -143,6 +143,11 @@ components:
     State:
       name: state
       title: Game state
+      # List fields are always emitted as an array, never JSON `null`: the server
+      # initialises empty collections to `[]` before sending (so an empty roster,
+      # race table, clue list, etc. is `[]`), and the client can map/length any
+      # view array without a nil guard. The handshake that opens this channel is
+      # rate limited per IP (see the `/api/v1/games/ws` upgrade in openapi.yaml).
       payload:
         $ref: "#/components/schemas/StatePayload"
     Error:

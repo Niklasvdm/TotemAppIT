@@ -156,9 +156,23 @@ func (r *Room) safely(fn func()) {
 	fn()
 }
 
+// stuckThreshold is how long a do() caller waits before it assumes the room
+// goroutine is wedged and logs it. Generous: a normal command finishes in
+// microseconds, so anything near this is a genuine stall, not a slow turn.
+const stuckThreshold = 5 * time.Second
+
 // do runs fn on the room goroutine and waits for it. It reports false if the
 // room closed first. close(done) is deferred so a panic in fn (recovered by
 // safely) still unblocks the waiter.
+//
+// Watchdog: safely() turns a panic into a logged recovery, but an infinite LOOP
+// in game code cannot be caught, and a Go goroutine cannot be preempted, so we do
+// not try to cancel it. We only make a wedge observable: if `done` has not closed
+// within stuckThreshold, the room goroutine is stuck (on our fn or on something
+// ahead of it in the queue, e.g. a wedged Command or Tick) and we log a warning
+// so it shows up instead of silently hanging every future Join/Leave caller. This
+// path only runs for a caller that is already blocked waiting, so it stays off the
+// room's hot tick loop (Tick never goes through do()).
 func (r *Room) do(fn func()) bool {
 	done := make(chan struct{})
 	select {
@@ -166,11 +180,19 @@ func (r *Room) do(fn func()) bool {
 	case <-r.quit:
 		return false
 	}
-	select {
-	case <-done:
-		return true
-	case <-r.quit:
-		return false
+	watchdog := time.NewTimer(stuckThreshold)
+	defer watchdog.Stop()
+	for {
+		select {
+		case <-done:
+			return true
+		case <-r.quit:
+			return false
+		case <-watchdog.C:
+			// Fires once; we keep waiting on done/quit afterwards because we cannot
+			// cancel the goroutine. One warning per wedge is enough to surface it.
+			slog.Warn("room command stuck", "event", "stuck", "room", r.code, "game", r.slug, "threshold", stuckThreshold.String())
+		}
 	}
 }
 

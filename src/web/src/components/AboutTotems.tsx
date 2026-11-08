@@ -1,14 +1,18 @@
 // "How totems really work" — a homage to the real Flemish scouting tradition.
-// English for now (TODO: it/nl). Mirrors the README's tradition section.
+// The heading and close control are localised; the editorial prose body is still English
+// only (TODO: it/nl via the DeepL script). Mirrors the README's tradition section.
+import { useTranslation } from "react-i18next";
+
 export default function AboutTotems({ onClose }: { onClose: () => void }) {
+  const { t } = useTranslation();
   return (
     <div className="modal-overlay" onClick={onClose}>
       <div className="modal about" onClick={(e) => e.stopPropagation()}>
-        <button className="modal-close" onClick={onClose} aria-label="close">
+        <button className="modal-close" onClick={onClose} aria-label={t("modalClose")}>
           ✕
         </button>
 
-        <h2 className="quiz-prompt">🐾 How totems really work</h2>
+        <h2 className="quiz-prompt">🐾 {t("aboutTitle")}</h2>
 
         <img className="about-photo" src="/campfire.jpg" alt="Friends gathered around a campfire at night" />
         <p className="about-credit">Photo: Elias Strale / Pexels</p>

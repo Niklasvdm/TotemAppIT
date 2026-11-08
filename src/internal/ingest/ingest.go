@@ -252,6 +252,13 @@ func LoadImages(ctx context.Context, db *sql.DB, attributionsPath string) (int, 
 
 	updated := 0
 	for slug, a := range attrs {
+		// The slug becomes "<slug>.webp", the file name the image endpoint serves.
+		// The data is trusted project data today, so a bad slug is not expected; this
+		// is defence in depth against a future untrusted attributions source that
+		// could smuggle in a path (traversal or an absolute path).
+		if !safeSlugFragment(slug) {
+			continue
+		}
 		res, err := db.ExecContext(ctx,
 			`UPDATE animal SET image_path = ?, image_author = ?, image_license = ?, image_source = ? WHERE slug = ?`,
 			slug+".webp", a.Author, a.License, a.SourceURL, slug)
@@ -263,6 +270,31 @@ func LoadImages(ctx context.Context, db *sql.DB, attributionsPath string) (int, 
 		}
 	}
 	return updated, nil
+}
+
+// safeSlugFragment reports whether slug is safe to splice into a file path as a
+// path fragment: non-empty, with no path separators, no NUL and no ".." sequence
+// that could escape the image directory. Kept import-free (a simple scan) to stay
+// within the package's tight import set.
+func safeSlugFragment(slug string) bool {
+	if slug == "" {
+		return false
+	}
+	prevDot := false
+	for _, r := range slug {
+		switch r {
+		case '/', '\\', 0:
+			return false
+		case '.':
+			if prevDot {
+				return false // ".." traversal
+			}
+			prevDot = true
+		default:
+			prevDot = false
+		}
+	}
+	return true
 }
 
 // at returns s[i] or "" when out of range (defends against misaligned arrays).

@@ -1,10 +1,10 @@
 ---
 link: https://github.com/Niklasvdm/TotemAppIT
-version: 0.31.1
+version: 0.32.0
 relate to:
   - "[[TotemApp-IT]]"
   - "[[TotemApp-IT-Games]]"
-modified: 2026-11-07T12:00:00
+modified: 2026-11-07T18:00:00
 ---
 
 ```table-of-contents
@@ -309,6 +309,11 @@ After generating, cut each sheet with `scripts/make_tiles.py SHEET --rows R --co
 - Optional server-side plausibility checks on reported progress, if Hopper ever wants a scoreboard that matters.
 
 ## Changelog
+
+### 0.32.0 (2026-11-07)
+- **FIX:** a dead player is no longer left perpetually "watching" when the remaining racers have all dropped. The spectator state cross-references the roster's `gone` flag and the round phase, instead of only each racer's `dead`/`fin`.
+- **ENHANCEMENT:** the game-over, spectator and tap-hint strings are now translated (it/en/nl) via new i18n keys (`hopGameOver`, `hopWatchingRace`, `hopTapHint`), and the Disconnected banner uses the shared `gameDisconnected` key.
+- **CHORE:** the render-state literal is built by a single `initialRender()` factory used at both init and the gen-reseed reset, so the two copies cannot drift. The client guards `v.race` with `?? []` on every read (defence against a `null` list frame).
 
 ### 0.31.1 (2026-11-07)
 - **FEATURE:** mobile controls and zoom. Touch devices tap a direction to hop (relative to the frog's on-screen position); the arrow d-pad is removed. The board zooms in on small screens (tiles clamped to a minimum) and the camera follows the frog on both axes; the mobile canvas takes a taller 4/5 aspect.

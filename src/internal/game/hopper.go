@@ -154,11 +154,14 @@ func (g *hopperGame) Command(seat int, isHost bool, raw []byte) {
 			return
 		}
 		if g.phase == hopPlay {
-			// A restart from the host's game-over screen can arrive before their own
-			// "dead" progress does, while the round still looks live to us. Honour it
-			// only when nobody else is still racing (so a fresh game does not abort
-			// another seat's run); start() then resets every seat, so we mutate nothing
-			// here and an alive host's stray restart cannot kill their own run.
+			// The host can click "Play again" while the round still looks live to the
+			// server: their own finish/death progress has arrived (the socket is
+			// ordered, so it precedes the click), but a lagging opponent has not yet
+			// reported done. Only a Restart is honoured mid-round, and only when no
+			// OTHER seat is still hopping, so one player's replay cannot abort a race
+			// another seat is still running. A lobby Start never legitimately arrives
+			// mid-round, so it is ignored. This branch mutates nothing; start() below
+			// resets every seat.
 			if msg.T != MsgRestart {
 				return
 			}

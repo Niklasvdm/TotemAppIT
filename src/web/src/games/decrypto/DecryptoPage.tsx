@@ -186,7 +186,7 @@ function DecryptoRoom({ code, name, onLeave, seatKey = "" }: { code: string; nam
       <div className="game-room">
         {bar}
         <div className="panel game-notice">
-          <h3>Disconnected</h3>
+          <h3>{t("gameDisconnected")}</h3>
           <button className="game-btn" onClick={onLeave}>{t("gameBack")}</button>
         </div>
       </div>

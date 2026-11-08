@@ -107,6 +107,13 @@ export function useRoom<V = unknown>(code: string, name: string, meta = "", seat
   // by the Disconnected screen's Reconnect button, and to retry sooner than the backoff.
   const reconnect = useCallback(() => setNonce((n) => n + 1), []);
 
+  // Drop the previous room's cached view the moment the room code changes, so a switch to a
+  // different room never flashes the old room's board for a frame before the new welcome/state
+  // frame arrives. The socket is also torn down and reopened by the connect effect below.
+  useEffect(() => {
+    setView(null);
+  }, [code]);
+
   useEffect(() => {
     let closedByUs = false;
     let attempt = 0;

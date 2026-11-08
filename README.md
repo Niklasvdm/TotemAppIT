@@ -1,11 +1,11 @@
 ---
 link: https://github.com/Niklasvdm/TotemAppIT
-version: 0.31.1
+version: 0.33.0
 relate to:
   - "[[ReverseProxyWAF]]"
   - "[[AuthenticationServer]]"
   - "[[TotemApp-IT-Games]]"
-modified: 2026-10-25T18:00:00
+modified: 2026-11-07T18:00:00
 ---
 
 ```table-of-contents
@@ -13,7 +13,7 @@ modified: 2026-10-25T18:00:00
 
 # Totem Finder (IT)
 
-**Build `0.31.1`** — the version lives in [`VERSION`](VERSION) at the repo root and is the single source of truth. `deploy.sh` reads it and stamps it into both halves: the Go binaries via `-ldflags`, the SPA via a Vite `define` at `npm run build`. Go additionally embeds the commit itself, so a binary always identifies its source, and the full stamp reads `0.4.2+a1b2c3d`.
+**Build `0.33.0`** — the version lives in [`VERSION`](VERSION) at the repo root and is the single source of truth. `deploy.sh` reads it and stamps it into both halves: the Go binaries via `-ldflags`, the SPA via a Vite `define` at `npm run build`. Go additionally embeds the commit itself, so a binary always identifies its source, and the full stamp reads `0.4.2+a1b2c3d`.
 
 Both stamps are shown side by side in the game's **`F3` netcode HUD** — client and server separately, because a browser serving a cached bundle is exactly how "did my deploy go out?" becomes ambiguous. A mismatch is highlighted. Bump `VERSION` when you cut a release; a plain `go build` or `npm run build` outside the deploy reports `dev`, which is itself worth knowing.
 
@@ -1112,7 +1112,11 @@ Mitigations, best-first:
 | Supply chain | **Risk:** vulnerable third-party deps. **Mitigation:** `govulncheck` + `osv-scanner` + Trivy in CI, Renovate for updates — build fails on a known-reachable vuln. |
 | Secrets | **Risk:** `DEEPL_API_KEY` / `TOTEM_DB_KEY` leaking into git. **Mitigation:** env/systemd-credential only; `gitleaks` in CI; `.gitignore` covers `.env` and `*.db`. |
 | SQL injection | **Mitigation:** `sqlc` parameterised queries (Go); parameterised queries in the Python seeder — no string-built SQL. |
-| Data integrity | **Risk:** ingestion writing partial/bad data. **Mitigation:** the Phase-1 data-integrity test gate blocks a build with missing languages or orphan traits. |
+| Data integrity | **Risk:** ingestion writing partial/bad data. **Mitigation:** the Phase-1 data-integrity test gate blocks a build with missing languages or orphan traits. Migration `0006` rebuilds the `question` table with foreign keys on, which cascades to `question_vote`; it stashes the votes in a TEMP table across the drop and restores them (regression-tested in `store_test.go`). |
+| Content-Security-Policy | **Decision:** the served SPA document (`index.html`) carries a strict CSP: `default-src 'self'`, `script-src 'self'` (no inline script; the build emits a single hashed module), styles/fonts limited to self + Google Fonts, `connect-src 'self' ws: wss:` for the same-origin game socket, `object-src 'none'`, `frame-ancestors 'none'`. **Risk:** an injected script executing in the page. **Mitigation:** defence in depth on top of React's escaping; API/JSON and static-asset responses are unaffected. |
+| Client IP trust (rate limiting) | **Decision:** per-IP limits key off the client IP derived from forwarding headers only when the peer is a `TOTEM_TRUSTED_PROXIES` proxy; `X-Forwarded-For` is read **right-to-left**, taking the first hop outside the trusted set. **Risk:** a client prepending a spoofed left-most `XFF` hop to escape its rate-limit bucket. **Mitigation:** the left-most (attacker-controlled) value is never used; `X-Real-IP` from a trusted proxy wins. |
+| Game WebSocket abuse | **Decision:** the `/api/v1/games/ws` upgrade is now behind the per-IP fixed-window limiter (60 handshakes/min) like the other write routes. **Risk:** handshake-flood DoS, or brute-forcing room codes to join a stranger's room. **Mitigation:** the limiter caps the handshake rate; room codes are crypto-random and seats are capped. Detached write/ping pump goroutines now `recover()` so a panic there cannot crash the process. |
+| Room-pool exhaustion | **Decision:** on top of the global `maxRooms = 200` cap, one client may hold at most `maxRoomsPerIP = 10` rooms open at once (`429` past that). **Risk:** a single IP creating rooms up to the global cap and holding them until the idle reap, denying rooms to everyone else. **Mitigation:** the per-IP concurrent cap bounds any one client's share; the count is keyed by the trusted client IP and released when a room is deleted or reaped. |
 
 ## Potential Improvements
 

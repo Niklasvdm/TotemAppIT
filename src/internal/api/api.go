@@ -136,12 +136,16 @@ func New(cat Catalog, images fs.FS, emoji map[string]string, opts ...Option) *Se
 		})
 
 		// Multiplayer games. Creating a room allocates a goroutine and a tick
-		// loop, so it is rate-limited; the socket itself is not, since a long
-		// -lived connection is the point (it has its own per-frame budget).
+		// loop, so it is rate-limited. The socket is long-lived (that is the
+		// point) and carries its own per-frame budget once open, but the UPGRADE
+		// handshake still allocates a seat/goroutine, so the handshake rate is
+		// capped per IP. The limit is generous: a page reload can fire two
+		// connects in quick succession (StrictMode double-mount, a flaky link),
+		// and a reconnect storm after a network blip is legitimate.
 		r.Route("/games", func(r chi.Router) {
 			r.With(newRateLimiter(20, time.Minute).middleware).Post("/rooms", s.createRoom)
 			r.With(newRateLimiter(10, time.Minute).middleware).Post("/reports", s.createGameReport)
-			r.Get("/ws", s.gameWS)
+			r.With(newRateLimiter(60, time.Minute).middleware).Get("/ws", s.gameWS)
 		})
 	})
 
@@ -612,6 +616,26 @@ func spaHandler(dist fs.FS) http.Handler {
 	serveIndex := func(w http.ResponseWriter) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-cache")
+		// Document-scoped CSP for the embedded SPA, overriding the API-wide policy
+		// set by secureHeaders. This is the PRODUCTION build: hashed JS/CSS served
+		// from this same origin, so script-src can be locked to 'self' (index.html
+		// has no inline <script>). Dev runs a separate Vite server on :5173 that
+		// never reaches this handler, so the strict policy does not hamper dev.
+		// Fonts come from Google Fonts (the only cross-origin load), hence the
+		// googleapis/gstatic allowances; the game WebSocket is same-origin, covered
+		// by connect-src 'self' plus ws:/wss:. 'unsafe-inline' is needed for
+		// style-src only (the bundler injects a style element at runtime); scripts
+		// stay strict.
+		w.Header().Set("Content-Security-Policy",
+			"default-src 'self'; "+
+				"script-src 'self'; "+
+				"style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "+
+				"img-src 'self' data:; "+
+				"connect-src 'self' ws: wss:; "+
+				"font-src 'self' data: https://fonts.gstatic.com; "+
+				"object-src 'none'; "+
+				"base-uri 'self'; "+
+				"frame-ancestors 'none'")
 		_, _ = w.Write(index)
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -686,7 +710,7 @@ func (s *Server) realIP(next http.Handler) http.Handler {
 			peer = host
 		}
 		if ip := net.ParseIP(peer); ip != nil && s.isTrustedProxy(ip) {
-			if client := forwardedClientIP(r); client != "" {
+			if client := s.forwardedClientIP(r); client != "" {
 				r.RemoteAddr = client
 			}
 		}
@@ -704,24 +728,53 @@ func (s *Server) isTrustedProxy(ip net.IP) bool {
 }
 
 // forwardedClientIP reads the client IP a trusted proxy reported, or "" if none.
-func forwardedClientIP(r *http.Request) string {
+// It is only ever called when the direct peer is itself a trusted proxy (see
+// realIP), so the headers come from our edge, not straight from a client.
+//
+// X-Real-IP is the single address our edge saw and is preferred. X-Forwarded-For
+// is "client, proxy1, proxy2, …" where each hop is APPENDED by the next proxy, so
+// a direct client can PREPEND fake left-most entries: the left-most value is
+// attacker-controlled and must not be trusted. Instead walk from the RIGHT (the
+// hop closest to us) and skip entries that are themselves trusted proxies; the
+// first remaining hop is the real client as observed by our trusted edge.
+func (s *Server) forwardedClientIP(r *http.Request) string {
 	if xr := strings.TrimSpace(r.Header.Get("X-Real-IP")); xr != "" {
 		return xr
 	}
-	if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
-		return strings.TrimSpace(strings.SplitN(xff, ",", 2)[0])
+	xff := r.Header.Get("X-Forwarded-For")
+	if xff == "" {
+		return ""
+	}
+	parts := strings.Split(xff, ",")
+	for i := len(parts) - 1; i >= 0; i-- {
+		hop := strings.TrimSpace(parts[i])
+		ip := net.ParseIP(hop)
+		if ip == nil {
+			continue // malformed hop, skip
+		}
+		if s.isTrustedProxy(ip) {
+			continue // a proxy in the chain, not the originating client
+		}
+		return hop
 	}
 	return ""
+}
+
+// clientIP is the trusted client IP (host, no port) that Server.realIP left in
+// r.RemoteAddr. Shared by the rate limiter and the per-IP room cap so both key
+// off the same identity.
+func clientIP(r *http.Request) string {
+	ip := r.RemoteAddr
+	if host, _, err := net.SplitHostPort(ip); err == nil {
+		ip = host
+	}
+	return ip
 }
 
 func (rl *rateLimiter) middleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// r.RemoteAddr is the trusted client IP (see Server.realIP).
-		ip := r.RemoteAddr
-		if host, _, err := net.SplitHostPort(ip); err == nil {
-			ip = host
-		}
-		if !rl.allow(ip, time.Now()) {
+		if !rl.allow(clientIP(r), time.Now()) {
 			writeErr(w, http.StatusTooManyRequests, "slow down — too many submissions")
 			return
 		}

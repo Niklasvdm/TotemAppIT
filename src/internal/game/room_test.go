@@ -23,11 +23,55 @@ func testRegistry(t *testing.T) *Registry {
 
 func mustCreate(t *testing.T, reg *Registry) *Room {
 	t.Helper()
-	r, err := reg.Create("bomberman")
+	r, err := reg.Create("bomberman", "")
 	if err != nil {
 		t.Fatalf("Create: %v", err)
 	}
 	return r
+}
+
+// TestRegistryPerIPRoomCap verifies one client cannot hold more than
+// maxRoomsPerIP rooms at once, that freeing a room lets it create again, and
+// that other IPs (and the unknown-IP "" bucket) are unaffected.
+func TestRegistryPerIPRoomCap(t *testing.T) {
+	reg := testRegistry(t)
+	const ip = "203.0.113.7"
+
+	rooms := make([]*Room, 0, maxRoomsPerIP)
+	for i := 0; i < maxRoomsPerIP; i++ {
+		r, err := reg.Create("bomberman", ip)
+		if err != nil {
+			t.Fatalf("Create %d for one IP: %v", i, err)
+		}
+		rooms = append(rooms, r)
+	}
+
+	// The next one from the same IP is refused.
+	if _, err := reg.Create("bomberman", ip); err != ErrTooManyRoomsForIP {
+		t.Fatalf("over-cap Create: got %v, want ErrTooManyRoomsForIP", err)
+	}
+
+	// A different IP is not blocked by the first IP's rooms.
+	if _, err := reg.Create("bomberman", "198.51.100.9"); err != nil {
+		t.Fatalf("other IP Create: %v", err)
+	}
+
+	// An unknown-IP creator ("") is never capped.
+	for i := 0; i < maxRoomsPerIP+5; i++ {
+		if _, err := reg.Create("bomberman", ""); err != nil {
+			t.Fatalf("unknown-IP Create %d: %v", i, err)
+		}
+	}
+
+	// Freeing one of the capped IP's rooms lets it create one more.
+	reg.delete(rooms[0].Code())
+	if _, err := reg.Create("bomberman", ip); err != nil {
+		t.Fatalf("Create after freeing a room: %v", err)
+	}
+	// ...but it is at the cap again immediately.
+	if _, err := reg.Create("bomberman", ip); err != ErrTooManyRoomsForIP {
+		t.Fatalf("re-capped Create: got %v, want ErrTooManyRoomsForIP", err)
+	}
 }
 
 // begin and sendInput drive the room through the generic Command path (the old

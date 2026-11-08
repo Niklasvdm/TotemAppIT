@@ -85,6 +85,89 @@ func TestEncryptedRoundTrip(t *testing.T) {
 	}
 }
 
+// TestMigration0006PreservesVotes guards the data-integrity gate: the 0006
+// table rebuild drops and recreates `question` while foreign_keys is ON and
+// question_vote cascades on delete, so a naive DROP wipes every vote. This
+// applies 0001..0005, records a vote, then applies 0006 and asserts the vote
+// (and the question) survive.
+func TestMigration0006PreservesVotes(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "totem.db")
+
+	st, err := Open(path, testKey)
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	defer st.Close()
+
+	if _, err := st.DB.ExecContext(ctx, `
+		CREATE TABLE IF NOT EXISTS schema_migrations (
+			name       TEXT PRIMARY KEY,
+			applied_at TEXT NOT NULL DEFAULT (datetime('now'))
+		)`); err != nil {
+		t.Fatalf("create schema_migrations: %v", err)
+	}
+
+	names, err := migrationNames()
+	if err != nil {
+		t.Fatalf("migration names: %v", err)
+	}
+
+	apply := func(name string) {
+		raw, err := migrationsFS.ReadFile("migrations/" + name)
+		if err != nil {
+			t.Fatalf("read %s: %v", name, err)
+		}
+		if err := st.applyMigration(ctx, name, string(raw)); err != nil {
+			t.Fatalf("apply %s: %v", name, err)
+		}
+	}
+
+	const target = "0006_question_categories.sql"
+	for _, name := range names {
+		if name == target {
+			break
+		}
+		apply(name)
+	}
+
+	// Seed a question and two votes before the rebuild.
+	if _, err := st.DB.ExecContext(ctx,
+		`INSERT INTO question (id, slug, category, depth) VALUES (1, 'q1', 'deep', 'deep')`); err != nil {
+		t.Fatalf("seed question: %v", err)
+	}
+	if _, err := st.DB.ExecContext(ctx,
+		`INSERT INTO question_vote (question_id, voter, value) VALUES (1, 'alice', 1), (1, 'bob', -1)`); err != nil {
+		t.Fatalf("seed votes: %v", err)
+	}
+
+	apply(target)
+
+	var votes, questions int
+	if err := st.DB.QueryRowContext(ctx, `SELECT count(*) FROM question_vote`).Scan(&votes); err != nil {
+		t.Fatalf("count votes: %v", err)
+	}
+	if err := st.DB.QueryRowContext(ctx, `SELECT count(*) FROM question`).Scan(&questions); err != nil {
+		t.Fatalf("count questions: %v", err)
+	}
+	if votes != 2 {
+		t.Fatalf("votes not preserved across 0006: got %d, want 2", votes)
+	}
+	if questions != 1 {
+		t.Fatalf("question lost across 0006: got %d, want 1", questions)
+	}
+
+	// The restored votes must still reference a live question (FK integrity).
+	rows, err := st.DB.QueryContext(ctx, `PRAGMA foreign_key_check`)
+	if err != nil {
+		t.Fatalf("foreign_key_check: %v", err)
+	}
+	defer rows.Close()
+	if rows.Next() {
+		t.Fatal("foreign_key_check reported a violation after 0006")
+	}
+}
+
 // TestMigrateIsIdempotent verifies re-running Migrate is a no-op.
 func TestMigrateIsIdempotent(t *testing.T) {
 	ctx := context.Background()
