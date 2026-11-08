@@ -28,13 +28,15 @@ export const GAME_RULES: Record<string, GameRules> = {
   codenames: {
     icon: "🕵️",
     title: "Codenames",
-    players: "4+ players, two teams",
-    summary: "Spymasters give one-word clues; their team finds its agents without hitting the assassin.",
+    players: "4+ players in two teams, or 2 players co-op (Duo)",
+    summary: "Spymasters give one-word clues; their team finds its agents without hitting the assassin. Duo mode: two players find 15 agents together.",
     steps: [
       "Two teams. One player per team is the Spymaster and alone sees the secret colour key.",
       "On your team's turn the Spymaster says one word + a number — how many cards the word points to.",
       "Teammates tap cards. Your colour → keep guessing; a bystander or the enemy's card → your turn ends.",
       "Tap the single assassin and your team loses instantly. First team to find all its agents wins.",
+      "Duo (host picks it in the lobby): each of you sees your own side of the key (9 agents, 3 assassins). Take turns: one clues, the other taps.",
+      "Duo: an agent lets you keep tapping, a bystander ends the turn, any assassin loses. Find all 15 agents within 9 turns, then it is sudden death: no clues, any miss loses.",
     ],
     example: "Your agents include APPLE, BANANA and GRAPE → clue: “Fruit, 3”.",
   },

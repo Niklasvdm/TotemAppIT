@@ -17,6 +17,10 @@ import (
 // The whole point of this game for the engine is the per-seat PRIVATE view:
 // spymasters receive the full key, guessers never do. That is done by rendering a
 // different view per seat and pushing each seat its own through Outbox.Send.
+//
+// The room also runs Codenames Duo, the two-player co-op variant, picked by the
+// host in the lobby (mode "duo"). Its rules live in codenames_duo.go; this file
+// only routes the shared commands to them.
 
 const (
 	cnTiles       = 25 // 5x5 board
@@ -37,10 +41,17 @@ const (
 
 // phases.
 const (
-	cnLobby = "lobby"
-	cnClue  = "clue"  // waiting for the current team's spymaster
-	cnGuess = "guess" // waiting for the current team's guessers
-	cnOver  = "over"
+	cnLobby  = "lobby"
+	cnClue   = "clue"   // waiting for the current team's spymaster
+	cnGuess  = "guess"  // waiting for the current team's guessers
+	cnSudden = "sudden" // Duo only: the timer ran out, any miss loses
+	cnOver   = "over"
+)
+
+// lobby modes.
+const (
+	cnModeTeams = "teams" // the base game: two teams, spymasters, 4+ players
+	cnModeDuo   = "duo"   // Codenames Duo: two players, co-op (codenames_duo.go)
 )
 
 // client message types.
@@ -52,6 +63,7 @@ const (
 	cnMsgPass    = "pass"    // guesser: vote to end the turn (toggle)
 	cnMsgConfirm = "confirm" // guesser: finalize once the team vote has a majority
 	cnMsgRestart = "restart" // host: back to the lobby for a new game
+	cnMsgMode    = "mode"    // host: switch the lobby between teams and duo
 )
 
 // cnPassVote is the sentinel "tile" a guesser votes to end the turn.
@@ -75,6 +87,7 @@ type codenamesGame struct {
 
 	players map[int]*cnPlayer
 
+	mode     string // cnModeTeams or cnModeDuo; survives a restart
 	phase    string
 	words    []string // 25 words
 	key      []string // 25 colours (the secret)
@@ -89,6 +102,8 @@ type codenamesGame struct {
 	// flips / the turn ends only on an explicit confirm once a value has a
 	// majority of the guessers. Cleared whenever the board state moves on.
 	tileVote map[int]int // seat -> tile (or cnPassVote)
+
+	duo duoState // Codenames Duo state, unused in teams mode
 }
 
 func newCodenamesGame(out Outbox, seed uint64) Game {
@@ -96,6 +111,7 @@ func newCodenamesGame(out Outbox, seed uint64) Game {
 		out:      out,
 		rng:      rand.New(rand.NewPCG(seed, 0x243f6a8885a308d3)),
 		players:  map[int]*cnPlayer{},
+		mode:     cnModeTeams,
 		phase:    cnLobby,
 		winner:   -1,
 		tileVote: map[int]int{},
@@ -113,8 +129,8 @@ func (g *codenamesGame) AddPlayer(name, meta string) (int, bool) {
 			break
 		}
 	}
-	if seat == -1 {
-		return 0, false
+	if seat == -1 || (g.mode == cnModeDuo && len(g.players) >= cnDuoPlayers) {
+		return 0, false // Duo is strictly two players
 	}
 	g.players[seat] = &cnPlayer{name: name, avatar: meta, team: g.smallerTeam()}
 	return seat, true
@@ -155,6 +171,7 @@ func (g *codenamesGame) Command(seat int, isHost bool, raw []byte) {
 		Word      string `json:"word"`
 		Count     int    `json:"count"`
 		Tile      int    `json:"tile"`
+		Mode      string `json:"mode"`
 	}
 	if json.Unmarshal(raw, &c) != nil {
 		return
@@ -166,9 +183,21 @@ func (g *codenamesGame) Command(seat int, isHost bool, raw []byte) {
 	slog.Debug("codenames command", "event", "cmd", "game", "codenames", "seat", seat, "cmd", c.T)
 
 	switch c.T {
+	case cnMsgMode:
+		if !isHost || g.phase != cnLobby || !g.setMode(c.Mode) {
+			return
+		}
+
 	case cnMsgSetup:
 		if g.phase != cnLobby {
 			return
+		}
+		if g.mode == cnModeDuo {
+			// Duo has no roles: just pick a side, and only an empty one.
+			if (c.Team == 0 || c.Team == 1) && g.sideFree(c.Team, seat) {
+				p.team = c.Team
+			}
+			break
 		}
 		team := p.team
 		if c.Team == 0 || c.Team == 1 {
@@ -187,24 +216,56 @@ func (g *codenamesGame) Command(seat int, isHost bool, raw []byte) {
 		p.team, p.spymaster = team, spymaster
 
 	case cnMsgStart:
-		if !isHost || g.phase != cnLobby || !g.canStart() {
+		if !isHost || g.phase != cnLobby {
+			return
+		}
+		if g.mode == cnModeDuo {
+			if !g.canStartDuo() {
+				return
+			}
+			g.dealDuo()
+			break
+		}
+		if !g.canStart() {
 			return
 		}
 		g.deal()
 
+	case cnMsgClue, cnMsgGuess, cnMsgPass, cnMsgConfirm:
+		if g.mode == cnModeDuo {
+			g.duoCommand(p, c.T, c.Word, c.Count, c.Tile)
+			break
+		}
+		g.teamsCommand(seat, p, c.T, c.Word, c.Count, c.Tile)
+
+	case cnMsgRestart:
+		if !isHost || g.phase != cnOver {
+			return
+		}
+		g.resetToLobby()
+
+	default:
+		return
+	}
+	g.broadcastViews()
+}
+
+// teamsCommand applies a clue / guess / pass / confirm in the base (teams) game.
+func (g *codenamesGame) teamsCommand(seat int, p *cnPlayer, t, rawWord string, count, tile int) {
+	switch t {
 	case cnMsgClue:
 		if g.phase != cnClue || p.team != g.turn || !p.spymaster {
 			return
 		}
-		word := strings.TrimSpace(c.Word)
-		if word == "" || strings.ContainsAny(word, " \t\n") || c.Count < 0 || c.Count > 9 {
-			return // a clue is a single word; the count is 0..9
+		word, ok := cnValidClue(rawWord, count)
+		if !ok {
+			return
 		}
-		g.clue = &cnClueInfo{Word: word, Count: c.Count}
-		if c.Count == 0 {
+		g.clue = &cnClueInfo{Word: word, Count: count}
+		if count == 0 {
 			g.guesses = g.unrevealed() // 0 means "unlimited" in the base rules
 		} else {
-			g.guesses = c.Count + 1 // the team may guess the number, plus one
+			g.guesses = count + 1 // the team may guess the number, plus one
 		}
 		g.phase = cnGuess
 
@@ -215,13 +276,13 @@ func (g *codenamesGame) Command(seat int, isHost bool, raw []byte) {
 		if g.phase != cnGuess || p.team != g.turn || p.spymaster {
 			return
 		}
-		if c.Tile < 0 || c.Tile >= cnTiles || g.revealed[c.Tile] {
+		if tile < 0 || tile >= cnTiles || g.revealed[tile] {
 			return
 		}
-		if cur, ok := g.tileVote[seat]; ok && cur == c.Tile {
+		if cur, ok := g.tileVote[seat]; ok && cur == tile {
 			delete(g.tileVote, seat) // re-clicking the same tile toggles the vote off
 		} else {
-			g.tileVote[seat] = c.Tile
+			g.tileVote[seat] = tile
 		}
 
 	case cnMsgPass:
@@ -248,17 +309,64 @@ func (g *codenamesGame) Command(seat int, isHost bool, raw []byte) {
 		} else {
 			g.reveal(target)
 		}
-
-	case cnMsgRestart:
-		if !isHost || g.phase != cnOver {
-			return
-		}
-		g.resetToLobby()
-
-	default:
-		return
 	}
-	g.broadcastViews()
+}
+
+// cnValidClue trims a clue and checks the shared rule for both modes: a single
+// word (no whitespace) and a count of 0..9.
+func cnValidClue(raw string, count int) (string, bool) {
+	word := strings.TrimSpace(raw)
+	if word == "" || strings.ContainsAny(word, " \t\n") || count < 0 || count > 9 {
+		return "", false
+	}
+	return word, true
+}
+
+// setMode switches the lobby between teams and duo. Duo needs at most two seated
+// players; switching to it drops the spymaster roles and puts the two players on
+// opposite sides.
+func (g *codenamesGame) setMode(mode string) bool {
+	switch mode {
+	case cnModeTeams:
+	case cnModeDuo:
+		if len(g.players) > cnDuoPlayers {
+			return false
+		}
+		side := map[int]bool{}
+		for _, s := range sortedSeats(g.players) {
+			q := g.players[s]
+			q.spymaster = false
+			if side[q.team] {
+				q.team = 1 - q.team
+			}
+			side[q.team] = true
+		}
+	default:
+		return false
+	}
+	g.mode = mode
+	return true
+}
+
+// sideFree reports whether no player other than seat sits on the given side.
+func (g *codenamesGame) sideFree(team, seat int) bool {
+	for s, q := range g.players {
+		if s != seat && q.team == team {
+			return false
+		}
+	}
+	return true
+}
+
+// sortedSeats lists the seated players' seats in ascending order, so anything
+// that walks the roster to make a choice does it deterministically.
+func sortedSeats(m map[int]*cnPlayer) []int {
+	out := make([]int, 0, len(m))
+	for s := range m {
+		out = append(out, s)
+	}
+	sort.Ints(out)
+	return out
 }
 
 // --- rules ------------------------------------------------------------------
@@ -371,6 +479,8 @@ func (g *codenamesGame) resetToLobby() {
 	g.guesses = 0
 	g.turn = 0
 	g.winner = -1
+	g.tileVote = map[int]int{}
+	g.duo = duoState{}
 }
 
 // agentsLeft counts a team's unrevealed agents.
@@ -430,13 +540,16 @@ type cnRosterEntry struct {
 }
 
 type cnView struct {
-	T        string   `json:"t"` // always "state"
+	T        string   `json:"t"`    // always "state"
+	Mode     string   `json:"mode"` // "teams" or "duo"
 	Phase    string   `json:"ph"`
 	Words    []string `json:"words"`
 	Revealed []bool   `json:"rev"`
 	// Colours of REVEALED tiles, visible to everyone ("" while hidden).
 	Shown []string `json:"shown"`
-	// Key is the full 25-colour key — sent ONLY to spymasters; nil for guessers.
+	// Key is the full 25-colour key, sent ONLY to spymasters (nil for guessers).
+	// In Duo it is the seat's own side of the key card ("agent" / "neutral" /
+	// "assassin"), and each player only ever receives their own side.
 	Key []string `json:"key"`
 
 	Turn     int         `json:"turn"`
@@ -454,6 +567,17 @@ type cnView struct {
 	Votes     []cnVoteDTO `json:"votes"`
 	VoteReady bool        `json:"voteReady"`
 	VoteTile  int         `json:"voteTile"`
+
+	// Duo only (zero in teams mode). DuoBy[side][tile] marks a bystander that
+	// side's key revealed (public, like the tokens on the table). PartnerKey is
+	// the other side's key, sent only once the game is over.
+	DuoBy      [][]bool `json:"duoBy"`
+	Timers     int      `json:"timers"`
+	Found      int      `json:"found"`
+	DuoMine    int      `json:"duoMine"` // agents still hidden on YOUR side
+	DuoGuessed int      `json:"duoGuessed"`
+	DuoResult  string   `json:"duoResult"` // "", "win", "lose"
+	PartnerKey []string `json:"partnerKey"`
 }
 
 type cnVoteDTO struct {
@@ -463,8 +587,16 @@ type cnVoteDTO struct {
 
 func (g *codenamesGame) viewFor(seat int) cnView {
 	v := cnView{
-		T: MsgState, Phase: g.phase, Words: g.words, Revealed: g.revealed,
+		T: MsgState, Mode: g.mode, Phase: g.phase, Words: g.words, Revealed: g.revealed,
 		Turn: g.turn, Clue: g.clue, Guesses: g.guesses, Winner: g.winner,
+	}
+	// A nil slice marshals to JSON null, and the client does .length/.map on these
+	// (they are nil in the lobby, before the board is dealt). Keep them empty arrays.
+	if v.Words == nil {
+		v.Words = []string{}
+	}
+	if v.Revealed == nil {
+		v.Revealed = []bool{}
 	}
 	if len(g.key) == cnTiles {
 		v.RedLeft, v.BlueLeft = g.agentsLeft(0), g.agentsLeft(1)
@@ -503,6 +635,10 @@ func (g *codenamesGame) viewFor(seat int) cnView {
 		v.VoteReady, v.VoteTile = true, target
 	} else {
 		v.VoteTile = -2
+	}
+	v.DuoBy = [][]bool{}
+	if g.mode == cnModeDuo {
+		g.duoView(&v, me)
 	}
 	return v
 }

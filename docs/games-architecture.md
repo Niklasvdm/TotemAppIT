@@ -437,14 +437,15 @@ Every game reuses the whole engine; the per-game notes below are **all it adds**
 - **Win:** last player standing takes the round; the host starts the next.
 - **Detail:** the whole netcode (server-authoritative sim, prediction, reconciliation, the F3 HUD) is documented in the [README](../README.md#netcode). **File:** `bomberman.go` (+ `arena.go`, `sim.go`, `state.go`). **Client:** `bomberman/` (+ `net.ts`, `render.ts`, `movement.ts`).
 
-### Codenames — two-team word grid
-- **Players / type:** 4–10, two teams. **Engine:** event-driven.
+### Codenames — two-team word grid (plus Duo)
+- **Players / type:** 4–10, two teams; or exactly 2, co-op, in **Duo** mode. **Engine:** event-driven.
 - **Private view (role-asymmetric):** both **spymasters** see the 5×5 colour key (which tiles are their agents, the enemy's, bystanders, the assassin); guessers see only revealed tiles. The first to claim spymaster on a team keeps it.
 - **State:** 25 words, the colour key, revealed tiles, current clue + count, whose turn, scores.
 - **Commands:** `clue(word, count)` (spymaster), `guess(tile)` / `pass` / `confirm` (guessers), `start` / `restart`.
 - **Team voting (0.28.1):** a guess is a per-member vote for a tile (or `pass`); tapping a card casts or OKs it, and a tile flips only on an explicit `confirm` once it has a majority of the guessers. The view carries per-tile vote tallies. An in-game team strip shows your team and a 👑 on the active spymaster.
 - **Win:** reveal all your team's agents; tap the assassin and you lose instantly.
-- **Refs:** [lxu213](https://github.com/lxu213/codenames), [cmkoller](https://github.com/cmkoller/codenames), [koldoon](https://github.com/koldoon/codenames-game). 403-word deck. **File:** `codenames.go` (7 tests). **Client:** `codenames/CodenamesPage.tsx`.
+- **Duo mode (0.33.0):** the host switches the lobby with `mode("teams"|"duo")`; Duo is refused with 3+ players seated and a third join is refused once it is on (`AddPlayer` returns full). Same room, same game slug, rules in `codenames_duo.go`. The key is **double-sided**: each side has 9 agents, 3 assassins and 13 bystanders, laid out per the published Duo card (3 shared agents, 15 distinct). **Private view (per side):** `key` carries only the seat's own side; `partnerKey` is sent only once the game is over. Turns alternate: one side clues (`clue`), the other taps (`guess`, no count+1 limit) and may `pass` after at least one hit. A guess is judged on the clue-giver's side: agent = keep going, bystander = turn ends and the tile is marked for that side (`duoBy`, public), assassin = both lose. If the next clue-giver has no agents left, the same side clues again. Each turn spends one of **9 timer tokens**; at zero the game enters `sudden`: no clues, either player taps what they think is an agent on the partner's side, any miss loses. Win: all 15 agents found.
+- **Refs:** [lxu213](https://github.com/lxu213/codenames), [cmkoller](https://github.com/cmkoller/codenames), [koldoon](https://github.com/koldoon/codenames-game). 403-word deck. **Files:** `codenames.go` (7 tests), `codenames_duo.go` (9 tests in `codenames_duo_test.go`). **Client:** `codenames/CodenamesPage.tsx`, `codenames/Duo.tsx`.
 
 ### The Mind — co-op nerve
 - **Players / type:** 2–4, co-op. **Engine:** event-driven (no clock; timing is human nerve, not a server timer).

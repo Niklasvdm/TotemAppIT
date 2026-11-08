@@ -326,6 +326,19 @@ header {
 
 @media (max-width: 560px) { .cn-teams { grid-template-columns: 1fr; } }
 
+/* Codenames Duo (two-player co-op mode) */
+.cn-modes { display: flex; gap: .5rem; justify-content: center; align-items: center; flex-wrap: wrap; }
+.cn-team-duo { border-color: #3f9b5b; }
+.cn-duo-count { color: #3f9b5b; font-weight: 800; }
+.cn-duo-found { background: #3f9b5b; }
+.cn-spy-duo-agent { box-shadow: 0 0 0 3px #3f9b5b inset; }
+.cn-spy-duo-neutral { box-shadow: 0 0 0 3px #cdb489 inset; }
+.cn-spy-duo-assassin { box-shadow: 0 0 0 3px #241f19 inset; background: #3a332b; color: #fff; }
+.cn-duo-by { position: absolute; top: 2px; font-size: .7rem; line-height: 1; opacity: .85; }
+.cn-duo-by.partner { left: 4px; }
+.cn-duo-by.mine { right: 4px; }
+.cn-duo-dead { opacity: .45; }
+
 /* --- The Mind ----------------------------------------------------------- */
 .mind-room { display: flex; flex-direction: column; gap: .6rem; align-items: stretch; }
 .mind-lobby { display: flex; flex-direction: column; gap: .8rem; align-items: center; }

@@ -8,23 +8,26 @@ import { useRoom } from "../useRoom";
 import { WrongGameNotice } from "../WrongGameNotice";
 import { RoomBar } from "../RoomBar";
 import { LocalSeats, NameAddForm, type LocalPlayer } from "../LocalSeats";
+import { DuoLobby, DuoPlay } from "./Duo";
 
 // Mirrors cnView in internal/game/codenames.go. `key` is present only when the
-// server decides this seat is a spymaster — that is the private view.
-interface CnRoster {
+// server decides this seat is a spymaster — that is the private view. In Duo
+// (mode "duo", codenames_duo.go) `key` is this seat's own side of the key card.
+export interface CnRoster {
   s: number;
   n: string;
   team: number; // 0 red, 1 blue
   spymaster: boolean;
   gone?: boolean;
 }
-interface CnClue {
+export interface CnClue {
   word: string;
   count: number;
 }
-interface CnView {
+export interface CnView {
   t: "state";
-  ph: "lobby" | "clue" | "guess" | "over";
+  mode: "teams" | "duo";
+  ph: "lobby" | "clue" | "guess" | "sudden" | "over";
   words: string[];
   rev: boolean[];
   shown: string[]; // revealed colours, visible to all ("" while hidden)
@@ -40,6 +43,14 @@ interface CnView {
   votes: { s: number; tile: number }[]; // team votes this guess (tile, -1 = pass)
   voteReady: boolean; // a value has a majority
   voteTile: number; // majority target: -1 pass, -2 none, else tile
+  // Duo only (zeros / empty in teams mode)
+  duoBy: boolean[][]; // [side][tile]: shown as a bystander on that side's key
+  timers: number; // turns left before sudden death
+  found: number; // agents found, out of 15
+  duoMine: number; // agents still hidden on your side
+  duoGuessed: number; // agents found on the current clue
+  duoResult: "" | "win" | "lose";
+  partnerKey: string[] | null; // the other side's key, once the game is over
 }
 
 const CN_PASS = -1;
@@ -195,7 +206,7 @@ function CodenamesRoom({
       <div className="game-room">
         {bar}
         <div className="panel game-notice">
-          <h3>Disconnected</h3>
+          <h3>{t("gameDisconnected")}</h3>
           <button className="game-btn" onClick={onLeave}>
             {t("gameBack")}
           </button>
@@ -222,7 +233,16 @@ function CodenamesRoom({
       {bar}
 
       {v.ph === "lobby" ? (
-        <Lobby v={v} isHost={isHost} send={g.send} />
+        <>
+          <ModePicker v={v} isHost={isHost} send={g.send} />
+          {v.mode === "duo" ? (
+            <DuoLobby v={v} isHost={isHost} send={g.send} />
+          ) : (
+            <Lobby v={v} isHost={isHost} send={g.send} />
+          )}
+        </>
+      ) : v.mode === "duo" ? (
+        <DuoPlay v={v} isHost={isHost} send={g.send} />
       ) : (
         <>
           <Scoreboard v={v} />
@@ -231,6 +251,32 @@ function CodenamesRoom({
           <Controls v={v} myTurn={myTurn} isHost={isHost} send={g.send} />
         </>
       )}
+    </div>
+  );
+}
+
+// ModePicker switches the lobby between the base team game and Codenames Duo.
+// Only the host changes it; Duo is refused by the server with 3+ players seated.
+function ModePicker({ v, isHost, send }: { v: CnView; isHost: boolean; send: (m: object) => void }) {
+  const tooMany = v.roster.length > 2;
+  return (
+    <div className="cn-modes">
+      <button
+        className={`game-btn ${v.mode === "teams" ? "" : "ghost"}`}
+        disabled={!isHost}
+        onClick={() => send({ t: "mode", mode: "teams" })}
+      >
+        👥 Teams (4+)
+      </button>
+      <button
+        className={`game-btn ${v.mode === "duo" ? "" : "ghost"}`}
+        disabled={!isHost || (tooMany && v.mode !== "duo")}
+        title={tooMany ? "Duo is for exactly two players" : undefined}
+        onClick={() => send({ t: "mode", mode: "duo" })}
+      >
+        🤝 Duo (2 players)
+      </button>
+      {!isHost && <span className="muted-note">The host picks the mode.</span>}
     </div>
   );
 }
@@ -384,9 +430,6 @@ function Controls({
   isHost: boolean;
   send: (m: object) => void;
 }) {
-  const [word, setWord] = useState("");
-  const [count, setCount] = useState(1);
-
   if (v.ph === "over") {
     return (
       <div className="cn-controls panel">
@@ -402,38 +445,7 @@ function Controls({
 
   if (v.ph === "clue") {
     if (myTurn && v.you.spymaster) {
-      const w = word.trim();
-      // Mirror the server's clue rule (codenames.go): a clue is a single word with no
-      // whitespace. Show why it can't be submitted rather than silently doing nothing.
-      const problem = w === "" ? "" : /\s/.test(w) ? "A clue must be a single word (no spaces)." : "";
-      const give = () => {
-        if (w === "" || problem) return;
-        send({ t: "clue", word: w, count });
-        setWord("");
-      };
-      return (
-        <div className="cn-controls panel">
-          <input
-            className="trait-search"
-            value={word}
-            placeholder="One-word clue"
-            aria-invalid={!!problem}
-            onChange={(e) => setWord(e.target.value)}
-            onKeyDown={(e) => e.key === "Enter" && give()}
-          />
-          <select value={count} onChange={(e) => setCount(Number(e.target.value))}>
-            {[0, 1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => (
-              <option key={n} value={n}>
-                {n === 0 ? "∞" : n}
-              </option>
-            ))}
-          </select>
-          <button className="game-btn" onClick={give} disabled={w === "" || !!problem}>
-            Give clue
-          </button>
-          {problem && <p className="game-error cn-clue-error">{problem}</p>}
-        </div>
-      );
+      return <ClueForm send={send} />;
     }
     return <p className="muted-note cn-wait">Waiting for the {teamName(v.turn)} spymaster…</p>;
   }
@@ -457,4 +469,42 @@ function Controls({
     );
   }
   return <p className="muted-note cn-wait">{teamName(v.turn)} is guessing…</p>;
+}
+
+// ClueForm is the clue-giver's input (spymaster in teams, the clue side in Duo).
+export function ClueForm({ send }: { send: (m: object) => void }) {
+  const [word, setWord] = useState("");
+  const [count, setCount] = useState(1);
+  const w = word.trim();
+  // Mirror the server's clue rule (codenames.go): a clue is a single word with no
+  // whitespace. Show why it can't be submitted rather than silently doing nothing.
+  const problem = w === "" ? "" : /\s/.test(w) ? "A clue must be a single word (no spaces)." : "";
+  const give = () => {
+    if (w === "" || problem) return;
+    send({ t: "clue", word: w, count });
+    setWord("");
+  };
+  return (
+    <div className="cn-controls panel">
+      <input
+        className="trait-search"
+        value={word}
+        placeholder="One-word clue"
+        aria-invalid={!!problem}
+        onChange={(e) => setWord(e.target.value)}
+        onKeyDown={(e) => e.key === "Enter" && give()}
+      />
+      <select value={count} onChange={(e) => setCount(Number(e.target.value))}>
+        {[0, 1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => (
+          <option key={n} value={n}>
+            {n === 0 ? "∞" : n}
+          </option>
+        ))}
+      </select>
+      <button className="game-btn" onClick={give} disabled={w === "" || !!problem}>
+        Give clue
+      </button>
+      {problem && <p className="game-error cn-clue-error">{problem}</p>}
+    </div>
+  );
 }
