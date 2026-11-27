@@ -4,7 +4,7 @@ version: 0.33.0
 relate to:
   - "[[TotemApp-IT]]"
   - "[[TotemApp-IT-Hopper]]"
-modified: 2026-11-07T18:00:00
+modified: 2026-11-08T18:00:00
 ---
 
 ```table-of-contents
@@ -14,7 +14,7 @@ modified: 2026-11-07T18:00:00
 
 How the realtime multiplayer layer is put together, how **many rooms run side by side in one process**, and how a **new game** plugs into it. The main [README](../README.md#games-multiplayer) covers Bomberman's netcode (prediction, interpolation) in depth; this document is about the **shared engine** underneath it, the per-room isolation model, and the per-game rules that every game adds.
 
-As of **0.30.2** there are **fourteen** games on this engine (plus the Totem Crawler): Bomberman, Codenames, The Mind, The Game, Wavelength, Just One, Love Letter, Decrypto, Hanabi, Skyjo, Questions, Hopper, Shithead and Durak. The full [game catalog](#game-catalog) documents each one. **Bomberman is the only server-authoritative realtime game** (`TickHz 60`); every other game is event-driven on the server. Hopper is realtime on screen, but its simulation runs client-side (its server is an event-driven scoreboard), so only Bomberman streams a server-driven clock.
+As of **0.34.0** there are **fifteen** games on this engine (plus the Totem Crawler): Bomberman, Codenames, The Mind, The Game, Wavelength, Just One, Love Letter, Decrypto, Hanabi, Skyjo, Questions, Hopper, Shithead, Durak and Perevodnoy. Durak (plain *podkidnoy*) and Perevodnoy (the transfer variant) are the same engine behind two slugs, differing only in whether the perevodnoy transfer is enabled. The full [game catalog](#game-catalog) documents each one. **Bomberman is the only server-authoritative realtime game** (`TickHz 60`); every other game is event-driven on the server. Hopper is realtime on screen, but its simulation runs client-side (its server is an event-driven scoreboard), so only Bomberman streams a server-driven clock.
 
 ## UML notation in this document
 
@@ -542,12 +542,12 @@ Every game reuses the whole engine; the per-game notes below are **all it adds**
 - **House rules:** 2 reset, 7 = next plays equal-or-lower than the card beneath it, 8 reverse, 10 burn (go again), J copies the card under it, four-of-a-kind in a row burns, **four 10s in one move wins instantly**; can't/won't play → pick up the pile; face-down cards flipped blind last.
 - **Win:** shed all your cards; the last player still holding cards is the shithead. **File:** `shithead.go` (8 tests). **Client:** `shithead/ShitheadPage.tsx`.
 
-### Durak — attack and defend
-- **Players / type:** 2+ (adds a 36-card deck, ranks 6..A, per 6 players). **Engine:** event-driven. Throw-in + transfer (*perevodnoy*) variant.
+### Durak / Perevodnoy — attack and defend
+- **Players / type:** 2+ (adds a 36-card deck, ranks 6..A, per 6 players). **Engine:** event-driven. Two registered slugs share `durak.go` via an `allowXfer` flag. **Durak** (plain throw-in *podkidnoy*, no transfers) is the slug `durak-classic`; **Perevodnoy** (the throw-in + transfer variant) is the slug `durak`. The slugs predate the names and are kept so live rooms keep working. With transfers off the server never offers `canXfer`, so the Transfer control simply never appears.
 - **Private view:** your hand is yours; everyone else sees only your card count. Suit matters (one suit is trump), so a card is a `{rank, suit}` pair. The turned trump card (the deck's bottom card, drawn last) and the trump suit are public.
 - **State:** each player's hand, the draw deck, the trump suit, the attacker and defender seats, and the table as parallel `atk`/`def` slices (`def[i]` beats `atk[i]`; a zero rank means still undefended).
 - **Flow:** the attacker leads one card; attackers throw in further cards of ranks already on the table (capped at six and at what the defender can cover). The defender beats each (higher same-suit card, or any trump on a non-trump, or a higher trump), **transfers** a same-rank card to the next player (only before any beat and while all attacks share a rank), or **takes** the pile (then is skipped). Hands refill to six after each bout, attacker first and defender last, while the deck lasts.
-- **Win:** once the deck is empty, emptying your hand gets you out; the last player holding cards is the durak (everyone out together is a draw). **File:** `durak.go` (8 tests). **Client:** `durak/DurakPage.tsx`.
+- **Win:** once the deck is empty, emptying your hand gets you out; the last player holding cards is the durak (everyone out together is a draw). **File:** `durak.go` (9 tests). **Client:** `durak/DurakPage.tsx` (both variants; `DurakClassicPage` wraps it with the classic config).
 
 ## Adding a new game
 

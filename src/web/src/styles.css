@@ -468,19 +468,28 @@ header {
 .han-player { display: flex; flex-direction: column; gap: .4rem; }
 .han-player.active { box-shadow: 0 0 0 2px var(--accent, #c9803a) inset; }
 .han-player-head { font-size: .9rem; }
-.han-cards { display: flex; flex-wrap: wrap; gap: .5rem; }
-.han-card-wrap { display: flex; flex-direction: column; align-items: center; gap: .2rem; }
-.han-card { position: relative; width: 3rem; height: 4rem; border-radius: 8px; border: 2px solid rgba(0,0,0,.35); display: flex; align-items: center; justify-content: center; background: var(--panel, #e6e6ee); box-shadow: 0 1px 3px rgba(0,0,0,.3); }
-.han-card-v { font-size: 1.4rem; font-weight: 800; }
+/* other players side by side when there is room; one column on a phone */
+.han-players { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 26rem), 1fr)); gap: .6rem; }
+.han-players > .panel { margin-top: 0; }
+/* five equal slots that always fit on one row: cards grow up to the cap and shrink with the screen */
+.han-cards { display: grid; grid-template-columns: repeat(5, minmax(0, 5.5rem)); gap: .4rem; justify-content: center; }
+/* subgrid keeps every card on the same line however much info sits above each one */
+.han-card-wrap { display: grid; grid-row: span 2; grid-template-rows: subgrid; min-width: 0; }
+.han-self .han-card-wrap { grid-row: span 3; }
+.han-card-info { align-self: end; display: flex; flex-direction: column; align-items: center; gap: .15rem; min-width: 0; }
+.han-card { position: relative; width: 100%; aspect-ratio: 3 / 4; border-radius: 8px; border: 2px solid rgba(0,0,0,.35); display: flex; align-items: center; justify-content: center; background: var(--panel, #e6e6ee); box-shadow: 0 1px 3px rgba(0,0,0,.3); }
+.han-card-v { font-size: clamp(1.8rem, 7vw, 2.6rem); font-weight: 800; line-height: 1; }
 /* face-down card back: a dark pattern with black, so a white card is never mistaken for a back */
 .han-card.han-back { background-color: #241f17; background-image: repeating-linear-gradient(45deg, #000 0 6px, #2e2820 6px 12px); color: #f3ead2; border-color: #000; }
 .han-card.han-back .han-card-v { color: #ffe9b8; }
 /* white suit: a bold graphite outline so it reads as a colour on light surfaces */
 .han-card.han-white { border-width: 3px; }
-.han-card-not { position: absolute; bottom: 1px; font-size: .62rem; font-weight: 800; padding: 0 .2rem; border-radius: 4px; background: rgba(0,0,0,.55); color: #ffd8dd; }
-.han-known { font-size: .66rem; font-weight: 800; padding: .05rem .35rem; border-radius: 999px; background: #3b82f6; color: #fff; }
+.han-not { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: .15rem; padding: .1rem .25rem; border-radius: 6px; font-size: .85rem; font-weight: 800; line-height: 1.2; background: var(--surface-2); color: var(--ink); border: 1px solid var(--border); }
+.han-not-chip { width: 1.15rem; height: 1.15rem; display: inline-flex; align-items: center; justify-content: center; border-radius: 4px; border: 1px solid; font-size: .72rem; }
+.han-known { font-size: .75rem; font-weight: 800; line-height: 1.2; text-align: center; padding: .1rem .3rem; border-radius: 6px; background: #1d4ed8; color: #fff; }
 .han-self { border: 2px dashed var(--line, rgba(0,0,0,.25)); }
-.han-self-actions { display: flex; flex-direction: column; gap: .15rem; }
+.han-self-actions { display: flex; flex-direction: column; gap: .15rem; min-width: 0; }
+.han-self-actions .game-btn { width: 100%; padding-inline: .1rem; font-size: .75rem; }
 .han-drop-row { display: flex; gap: .5rem; margin-top: .5rem; }
 .han-drop { flex: 1; text-align: center; padding: .6rem; border-radius: 10px; border: 2px dashed var(--border); font-weight: 800; font-size: .85rem; }
 .han-drop.play { border-color: #4caf72; color: #4caf72; }
@@ -1312,3 +1321,18 @@ button.gcard:disabled { cursor: default; opacity: .9; }
   :root:not([data-theme="light"]) .du-card { background: #e8e8ea; }
   :root:not([data-theme="light"]) .du-card.du-red { color: #c62828; }
 }
+
+/* Shared turn-order strip (TurnOrder.tsx): the play sequence drawn as names in rotation
+   order, current turn pinned, (you) marked, arrows showing direction. Used by every game
+   with a linear seat rotation. Wraps on narrow screens. */
+.turn-order { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem .35rem; padding: .4rem .6rem; margin-bottom: .6rem; background: var(--surface); border: 2px solid var(--border); border-radius: var(--r, 12px); font-size: .85rem; font-weight: 700; }
+.turn-order-label { color: var(--muted); text-transform: uppercase; letter-spacing: .06em; font-size: .7rem; margin-right: .2rem; }
+.turn-order-dir { color: var(--muted); font-size: 1rem; }
+.turn-order-step { display: inline-flex; align-items: center; gap: .3rem; }
+.turn-order-arrow { color: var(--muted); }
+.turn-order-seat { display: inline-flex; align-items: center; gap: .2rem; padding: .1rem .45rem; border-radius: 999px; border: 2px solid transparent; white-space: nowrap; }
+.turn-order-seat.you { font-weight: 800; }
+.turn-order-seat.cur { border-color: var(--accent, #c9803a); background: color-mix(in srgb, var(--accent, #c9803a) 15%, transparent); }
+.turn-order-seat.def { border-color: var(--muted); }
+.turn-order-seat.dim { opacity: .5; text-decoration: line-through; }
+.turn-order-pin { font-size: .8rem; }

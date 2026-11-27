@@ -249,3 +249,22 @@ func TestCodenamesRejectsOutOfTurnAndWrongRole(t *testing.T) {
 		}
 	}
 }
+
+// TestCodenamesRosterIsSortedBySeat guards the "names switch place" bug: the
+// in-board roster must come out ascending by seat on every broadcast, not in
+// Go's randomised map-iteration order.
+func TestCodenamesRosterIsSortedBySeat(t *testing.T) {
+	g, _ := startedGame(t, 7)
+	// Build the view several times; the order must be stable and ascending each time.
+	for attempt := 0; attempt < 20; attempt++ {
+		v := g.viewFor(0)
+		if len(v.Roster) != 4 {
+			t.Fatalf("roster size = %d, want 4", len(v.Roster))
+		}
+		for i, r := range v.Roster {
+			if r.S != i {
+				t.Fatalf("roster[%d].S = %d, want %d (not sorted by seat)", i, r.S, i)
+			}
+		}
+	}
+}

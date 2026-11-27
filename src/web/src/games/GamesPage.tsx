@@ -19,7 +19,8 @@ const GAMES = [
   { slug: "questions", icon: "💬", titleKey: "gameQuestions", blurbKey: "gameQuestionsBlurb" },
   { slug: "hopper", icon: "🐸", titleKey: "gameHopper", blurbKey: "gameHopperBlurb" },
   { slug: "shithead", icon: "🃏", titleKey: "gameShithead", blurbKey: "gameShitheadBlurb" },
-  { slug: "durak", icon: "🂡", titleKey: "gameDurak", blurbKey: "gameDurakBlurb" },
+  { slug: "durak-classic", icon: "🂡", titleKey: "gameDurak", blurbKey: "gameDurakBlurb" },
+  { slug: "durak", icon: "🂡", titleKey: "gamePerevodnoy", blurbKey: "gamePerevodnoyBlurb" },
 ];
 
 export default function GamesPage() {

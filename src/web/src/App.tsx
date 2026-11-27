@@ -23,7 +23,7 @@ import SkyjoPage from "./games/skyjo/SkyjoPage";
 import QuestionsPage from "./games/questions/QuestionsPage";
 import HopperPage from "./games/hopper/HopperPage";
 import ShitheadPage from "./games/shithead/ShitheadPage";
-import DurakPage from "./games/durak/DurakPage";
+import DurakPage, { DurakClassicPage } from "./games/durak/DurakPage";
 
 export default function App() {
   // Load the slug->emoji map once; cards fall back to 🐾 if it's unavailable.
@@ -74,6 +74,7 @@ export default function App() {
         <Route path="/games/hopper" element={<HopperPage />} />
         <Route path="/games/shithead" element={<ShitheadPage />} />
         <Route path="/games/durak" element={<DurakPage />} />
+        <Route path="/games/durak-classic" element={<DurakClassicPage />} />
       </Routes>
       {quizOpen && <Quiz onClose={() => setQuizOpen(false)} />}
       {aboutOpen && <AboutTotems onClose={closeAbout} />}

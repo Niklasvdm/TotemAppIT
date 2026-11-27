@@ -6,6 +6,7 @@ import { createGameRoom } from "../../api";
 import { CODE_LEN, NICK_MAX, validNick } from "../validate";
 import { useRoom } from "../useRoom";
 import { WrongGameNotice } from "../WrongGameNotice";
+import { TurnOrder } from "../TurnOrder";
 import { RoomBar } from "../RoomBar";
 import { LocalSeats, NameAddForm, type LocalPlayer } from "../LocalSeats";
 
@@ -68,12 +69,47 @@ function Card({ c, cls = "", onClick, title, disabled }: { c: DuCard; cls?: stri
   return <span className={klass} title={title}>{inner}</span>;
 }
 
+// The two Durak variants share this whole page; only the slug, labels and the
+// lobby blurb differ. The transfer rule itself is server-driven (the classic
+// slug never sends canXfer), so the controls need no per-variant branching.
+interface DurakCfg {
+  slug: string;
+  titleKey: string;
+  blurbKey: string;
+  sessionKey: string;
+  lobby: string;
+}
+// Perevodnoy: the transfer variant (slug "durak"). Durak: plain throw-in, no
+// transfer (slug "durak-classic"). The slugs predate the rename and stay as-is
+// so live rooms keep working; only the labels differ.
+const DURAK_PEREVODNOY: DurakCfg = {
+  slug: "durak",
+  titleKey: "gamePerevodnoy",
+  blurbKey: "gamePerevodnoyBlurb",
+  sessionKey: "totem-durak-session",
+  lobby: "2+ players (a 36-card deck per 6). Attacker leads, others throw in matching ranks, defender beats, transfers, or takes. One suit is trump. Last player holding cards is the durak.",
+};
+const DURAK_PLAIN: DurakCfg = {
+  slug: "durak-classic",
+  titleKey: "gameDurak",
+  blurbKey: "gameDurakBlurb",
+  sessionKey: "totem-durakclassic-session",
+  lobby: "2+ players (a 36-card deck per 6). Attacker leads, others throw in matching ranks, defender beats or takes — no transfers in this variant. One suit is trump. Last player holding cards is the durak.",
+};
+
 export default function DurakPage() {
+  return <DurakGame cfg={DURAK_PEREVODNOY} />;
+}
+export function DurakClassicPage() {
+  return <DurakGame cfg={DURAK_PLAIN} />;
+}
+
+function DurakGame({ cfg }: { cfg: DurakCfg }) {
   const { t } = useTranslation();
   const [params] = useSearchParams();
   const [name, setName] = useState(() => localStorage.getItem("totem-game-name") ?? "");
   const [code, setCode] = useState(() => (params.get("code") ?? "").toUpperCase());
-  const [session, setSession] = usePersistedSession<{ code: string; players: LocalPlayer[] }>("totem-durak-session");
+  const [session, setSession] = usePersistedSession<{ code: string; players: LocalPlayer[] }>(cfg.sessionKey);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -86,7 +122,7 @@ export default function DurakPage() {
           addMenu={(submit, cancel) => <NameAddForm submit={submit} cancel={cancel} maxLen={NICK_MAX} />}
           handoff
           renderSeat={(p, seatKey) => (
-            <DurakRoom code={session.code} name={p.name} seatKey={seatKey} onLeave={() => setSession(null)} />
+            <DurakRoom cfg={cfg} code={session.code} name={p.name} seatKey={seatKey} onLeave={() => setSession(null)} />
           )}
         />
       </main>
@@ -110,7 +146,7 @@ export default function DurakPage() {
     if (!guard()) return;
     setBusy(true);
     try {
-      begin((await createGameRoom("durak")).code);
+      begin((await createGameRoom(cfg.slug)).code);
     } catch {
       setError(t("gameNoRoom"));
     } finally {
@@ -133,8 +169,8 @@ export default function DurakPage() {
         <Link className="game-crumb" to="/games">
           {t("gameAllGames")}
         </Link>
-        <h2>🂡 {t("gameDurak")}</h2>
-        <p className="muted-note">{t("gameDurakBlurb")}</p>
+        <h2>🂡 {t(cfg.titleKey)}</h2>
+        <p className="muted-note">{t(cfg.blurbKey)}</p>
         <h3>{t("gameYourName")}</h3>
         <input className="trait-search" value={name} maxLength={NICK_MAX} placeholder={t("gameNamePlaceholder")} onChange={(e) => setName(e.target.value)} />
         {error && <p className="game-error">{error}</p>}
@@ -154,16 +190,16 @@ export default function DurakPage() {
   );
 }
 
-function DurakRoom({ code, name, onLeave, seatKey = "" }: { code: string; name: string; onLeave: () => void; seatKey?: string }) {
+function DurakRoom({ cfg, code, name, onLeave, seatKey = "" }: { cfg: DurakCfg; code: string; name: string; onLeave: () => void; seatKey?: string }) {
   const { t } = useTranslation();
   const g = useRoom<DuView>(code, name, "", seatKey);
   const [target, setTarget] = useState<number | null>(null); // defender: attack index being beaten
   const [sel, setSel] = useState<DuCard[]>([]); // attacker: cards to throw in
   const [xfer, setXfer] = useState(false);
   const v = g.view;
-  const bar = <RoomBar code={code} title={t("gameDurak")} infoSlug="durak" gameSlug="durak" onLeave={onLeave} />;
+  const bar = <RoomBar code={code} title={t(cfg.titleKey)} infoSlug={cfg.slug} gameSlug={cfg.slug} onLeave={onLeave} />;
 
-  if (g.game && g.game !== "durak") {
+  if (g.game && g.game !== cfg.slug) {
     return <div className="game-room">{bar}<WrongGameNotice actual={g.game} code={code} onLeave={onLeave} /></div>;
   }
   if (g.status === "closed") {
@@ -181,7 +217,7 @@ function DurakRoom({ code, name, onLeave, seatKey = "" }: { code: string; name: 
       <div className="game-room du-room">
         {bar}
         <div className="mind-lobby">
-          <p className="muted-note">2+ players (a 36-card deck per 6). Attacker leads, others throw in matching ranks, defender beats, transfers, or takes. One suit is trump. Last player holding cards is the durak.</p>
+          <p className="muted-note">{cfg.lobby}</p>
           <ul className="mind-players">
             {v.seats.map((s) => <li key={s.s} className={s.gone ? "gone" : ""}>🂡 {s.n}{s.s === v.you ? " (you)" : ""}</li>)}
           </ul>
@@ -238,6 +274,7 @@ function DurakRoom({ code, name, onLeave, seatKey = "" }: { code: string; name: 
   return (
     <div className="game-room du-room">
       {bar}
+      {v.ph === "play" && <TurnOrder players={v.seats} current={v.attacker} defender={v.defender} you={v.you} curIcon="⚔" />}
 
       {/* trump + deck */}
       <div className="du-head panel">

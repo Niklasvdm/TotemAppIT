@@ -621,7 +621,11 @@ func (g *codenamesGame) viewFor(seat int) cnView {
 	for _, s := range g.out.Seats() {
 		connected[s] = true
 	}
-	for s, p := range g.players {
+	// Ascending by seat so the board's player list is stable: ranging the map here
+	// re-randomised the order on every state broadcast (each guess/vote triggers one),
+	// which is why players saw their names "switch place" mid-game.
+	for _, s := range sortedSeats(g.players) {
+		p := g.players[s]
 		v.Roster = append(v.Roster, cnRosterEntry{
 			S: s, N: p.name, Team: p.team, Spymaster: p.spymaster, Gone: !connected[s],
 		})

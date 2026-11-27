@@ -6,30 +6,12 @@ import { createGameRoom } from "../../api";
 import { CODE_LEN, NICK_MAX, validNick } from "../validate";
 import { useRoom } from "../useRoom";
 import { WrongGameNotice } from "../WrongGameNotice";
+import { TurnOrder } from "../TurnOrder";
 import { RoomBar } from "../RoomBar";
 import { LocalSeats, NameAddForm, type LocalPlayer } from "../LocalSeats";
 import { LossFlash, useLossPulse } from "../LossFlash";
+import { CardFace, CardInfo, COLORS, type HanCard } from "./HanabiCard";
 
-// Five Hanabi suits. Index matches the backend's colour ints. "White" gets a
-// bold outline so it reads as a suit (pure white blends into light surfaces), and
-// hidden cards use a dark patterned back (below) so a white card is never mistaken
-// for a face-down one.
-const COLORS = [
-  { label: "White", css: "#f2f3f7", ink: "#222", border: "#6b7280" },
-  { label: "Red", css: "#e1495c", ink: "#fff", border: "#a52a37" },
-  { label: "Blue", css: "#3f7fd8", ink: "#fff", border: "#285a9e" },
-  { label: "Yellow", css: "#e7c14b", ink: "#222", border: "#b4902a" },
-  { label: "Green", css: "#4caf72", ink: "#fff", border: "#2f7d4f" },
-];
-
-interface HanCard {
-  color: number; // -1 hidden
-  value: number; // 0 hidden
-  kc: boolean;
-  kv: boolean;
-  nc: number[];
-  nv: number[];
-}
 interface HanHand {
   s: number;
   n: string;
@@ -160,26 +142,6 @@ export default function HanabiPage() {
   );
 }
 
-function CardFace({ c }: { c: HanCard }) {
-  const known = c.color >= 0;
-  const col = known ? COLORS[c.color] : null;
-  const cls = `han-card${known ? "" : " han-back"}${known && c.color === 0 ? " han-white" : ""}`;
-  return (
-    <div
-      className={cls}
-      style={col ? { background: col.css, color: col.ink, borderColor: col.border } : undefined}
-    >
-      <span className="han-card-v">{c.value > 0 ? c.value : "?"}</span>
-      {!known && (c.nc.length > 0 || c.nv.length > 0) && (
-        <span className="han-card-not">
-          {c.nc.length > 0 && <>≠{c.nc.map((i) => COLORS[i].label[0]).join("")}</>}
-          {c.nv.length > 0 && <> ≠{c.nv.join("")}</>}
-        </span>
-      )}
-    </div>
-  );
-}
-
 function HanabiRoom({ code, name, onLeave, seatKey = "", onMyTurn }: { code: string; name: string; onLeave: () => void; seatKey?: string; onMyTurn?: () => void }) {
   const { t } = useTranslation();
   const g = useRoom<HanView>(code, name, "", seatKey);
@@ -243,12 +205,10 @@ function HanabiRoom({ code, name, onLeave, seatKey = "", onMyTurn }: { code: str
     );
   }
 
-  const others = v.hands.filter((h) => h.s !== v.you);
-  const me = v.hands.find((h) => h.s === v.you);
-
   return (
     <div className="game-room han-room">
       {bar}
+      {v.ph === "play" && <TurnOrder players={v.hands} current={v.turn} you={v.you} />}
       <LossFlash show={fuseLost} icon="💥" label="fuse blown" />
       <div className="mind-hud panel">
         <span>💡 {v.hints}/8</span>
@@ -279,94 +239,95 @@ function HanabiRoom({ code, name, onLeave, seatKey = "", onMyTurn }: { code: str
         {v.ph === "over" ? "" : myTurn ? "Your turn — play or discard one of your cards, or give a hint." : `${nameOf(v.turn)}'s turn`}
       </p>
 
-      {/* other players: you see their faces, and can hint them on your turn */}
-      {others.map((h) => (
-        <div key={h.s} className={`han-player panel${h.s === v.turn ? " active" : ""}`}>
-          <div className="han-player-head"><strong>{h.n}{h.gone ? " (away)" : ""}</strong></div>
-          <div className="han-cards">
-            {h.cards.map((c, i) => (
-              <div key={i} className="han-card-wrap">
-                <CardFace c={c} />
-                {(c.kc || c.kv) && <span className="han-known">{c.kc ? "col" : ""}{c.kv ? "#" : ""}</span>}
+      {/* All hands in seat order, so the turn cycle reads straight down with YOU in your
+          place (A, you, C) rather than everyone-else-then-you. Other players show their
+          faces (and a Hint button on your turn); your own panel shows card backs with only
+          what hints revealed, plus the Play/Discard controls. */}
+      <div className="han-players">
+        {v.hands.map((h) => {
+          const mine = h.s === v.you;
+          return (
+            <div key={h.s} className={`han-player panel${mine ? " han-self" : ""}${h.s === v.turn ? " active" : ""}`}>
+              <div className="han-player-head">
+                <strong>{mine ? "You" : h.n}{mine ? " (hidden to you)" : h.gone ? " (away)" : ""}</strong>
               </div>
-            ))}
-          </div>
-          {myTurn && v.hints > 0 && (
-            hintTarget === h.s ? (
-              <div className="han-hint-pick">
-                <small className="muted-note">Hint {h.n}:</small>
-                <div className="han-hint-row">
-                  {COLORS.map((cl, ci) => (
-                    <button
-                      key={ci}
-                      className="han-chip"
-                      style={{ background: cl.css, color: cl.ink }}
-                      onClick={() => { g.send({ t: "hint", target: h.s, kind: "color", value: ci }); setHintTarget(null); }}
+              <div className="han-cards">
+                {h.cards.map((c, i) => (
+                  mine ? (
+                    <div
+                      key={i}
+                      className="han-card-wrap"
+                      draggable={myTurn}
+                      onDragStart={(e) => e.dataTransfer.setData("text/plain", String(i))}
                     >
-                      {cl.label[0]}
-                    </button>
-                  ))}
-                </div>
-                <div className="han-hint-row">
-                  {[1, 2, 3, 4, 5].map((n) => (
-                    <button key={n} className="han-chip num" onClick={() => { g.send({ t: "hint", target: h.s, kind: "value", value: n }); setHintTarget(null); }}>
-                      {n}
-                    </button>
-                  ))}
-                </div>
-                <button className="game-btn ghost" onClick={() => setHintTarget(null)}>Cancel</button>
+                      <CardInfo c={c} />
+                      <CardFace c={c} />
+                      {myTurn && (
+                        <div className="han-self-actions">
+                          <button className="game-btn tiny" onClick={() => g.send({ t: "play", card: i })}>Play</button>
+                          <button className="game-btn ghost tiny" disabled={v.hints >= 8} onClick={() => g.send({ t: "discard", card: i })}>Discard</button>
+                        </div>
+                      )}
+                    </div>
+                  ) : (
+                    <div key={i} className="han-card-wrap">
+                      <CardInfo c={c} />
+                      <CardFace c={c} />
+                    </div>
+                  )
+                ))}
               </div>
-            ) : (
-              <button className="game-btn ghost han-hint-btn" onClick={() => setHintTarget(h.s)}>💡 Hint {h.n}</button>
-            )
-          )}
-        </div>
-      ))}
-
-      {/* your own hand: card backs with only what hints revealed. On your turn,
-          drag a card onto Play/Discard, or use the buttons under each card. */}
-      {me && (
-        <div className="han-player panel han-self">
-          <div className="han-player-head"><strong>Your hand (hidden to you)</strong></div>
-          <div className="han-cards">
-            {me.cards.map((c, i) => (
-              <div
-                key={i}
-                className="han-card-wrap"
-                draggable={myTurn}
-                onDragStart={(e) => e.dataTransfer.setData("text/plain", String(i))}
-              >
-                <CardFace c={c} />
-                {(c.kc || c.kv) && <span className="han-known">told {c.kc ? "colour" : ""}{c.kc && c.kv ? " + " : ""}{c.kv ? "number" : ""}</span>}
-                {myTurn && (
-                  <div className="han-self-actions">
-                    <button className="game-btn tiny" onClick={() => g.send({ t: "play", card: i })}>Play</button>
-                    <button className="game-btn ghost tiny" disabled={v.hints >= 8} onClick={() => g.send({ t: "discard", card: i })}>Discard</button>
+              {!mine && myTurn && v.hints > 0 && (
+                hintTarget === h.s ? (
+                  <div className="han-hint-pick">
+                    <small className="muted-note">Hint {h.n}:</small>
+                    <div className="han-hint-row">
+                      {COLORS.map((cl, ci) => (
+                        <button
+                          key={ci}
+                          className="han-chip"
+                          style={{ background: cl.css, color: cl.ink }}
+                          onClick={() => { g.send({ t: "hint", target: h.s, kind: "color", value: ci }); setHintTarget(null); }}
+                        >
+                          {cl.label[0]}
+                        </button>
+                      ))}
+                    </div>
+                    <div className="han-hint-row">
+                      {[1, 2, 3, 4, 5].map((n) => (
+                        <button key={n} className="han-chip num" onClick={() => { g.send({ t: "hint", target: h.s, kind: "value", value: n }); setHintTarget(null); }}>
+                          {n}
+                        </button>
+                      ))}
+                    </div>
+                    <button className="game-btn ghost" onClick={() => setHintTarget(null)}>Cancel</button>
                   </div>
-                )}
-              </div>
-            ))}
-          </div>
-          {myTurn && (
-            <div className="han-drop-row">
-              <div
-                className="han-drop play"
-                onDragOver={(e) => e.preventDefault()}
-                onDrop={(e) => { e.preventDefault(); const i = Number(e.dataTransfer.getData("text/plain")); if (!Number.isNaN(i)) g.send({ t: "play", card: i }); }}
-              >
-                ▶ Drag a card here to Play
-              </div>
-              <div
-                className={`han-drop discard${v.hints >= 8 ? " disabled" : ""}`}
-                onDragOver={(e) => e.preventDefault()}
-                onDrop={(e) => { e.preventDefault(); if (v.hints >= 8) return; const i = Number(e.dataTransfer.getData("text/plain")); if (!Number.isNaN(i)) g.send({ t: "discard", card: i }); }}
-              >
-                🗑 Discard {v.hints >= 8 ? "(tokens full)" : "(+1 💡)"}
-              </div>
+                ) : (
+                  <button className="game-btn ghost han-hint-btn" onClick={() => setHintTarget(h.s)}>💡 Hint {h.n}</button>
+                )
+              )}
+              {mine && myTurn && (
+                <div className="han-drop-row">
+                  <div
+                    className="han-drop play"
+                    onDragOver={(e) => e.preventDefault()}
+                    onDrop={(e) => { e.preventDefault(); const i = Number(e.dataTransfer.getData("text/plain")); if (!Number.isNaN(i)) g.send({ t: "play", card: i }); }}
+                  >
+                    ▶ Drag a card here to Play
+                  </div>
+                  <div
+                    className={`han-drop discard${v.hints >= 8 ? " disabled" : ""}`}
+                    onDragOver={(e) => e.preventDefault()}
+                    onDrop={(e) => { e.preventDefault(); if (v.hints >= 8) return; const i = Number(e.dataTransfer.getData("text/plain")); if (!Number.isNaN(i)) g.send({ t: "discard", card: i }); }}
+                  >
+                    🗑 Discard {v.hints >= 8 ? "(tokens full)" : "(+1 💡)"}
+                  </div>
+                </div>
+              )}
             </div>
-          )}
-        </div>
-      )}
+          );
+        })}
+      </div>
 
       {v.discard.length > 0 && (
         <div className="han-discard panel">

@@ -281,6 +281,11 @@ func (r *Room) roster() []RosterEntry {
 		_, live := r.conns[entries[i].S]
 		entries[i].Gone = !live
 	}
+	// Order by seat, deterministically. Several games build Roster() by ranging a
+	// map, so without this the player list re-randomises on every roster broadcast
+	// and the names visibly reshuffle in the room bar. Sorting here fixes it once
+	// for every game rather than per game.
+	sort.Slice(entries, func(i, j int) bool { return entries[i].S < entries[j].S })
 	return entries
 }
 

@@ -6,6 +6,7 @@ import { createGameRoom } from "../../api";
 import { CODE_LEN, NICK_MAX, validNick } from "../validate";
 import { useRoom } from "../useRoom";
 import { WrongGameNotice } from "../WrongGameNotice";
+import { TurnOrder } from "../TurnOrder";
 import { RoomBar } from "../RoomBar";
 import { LocalSeats, NameAddForm, type LocalPlayer } from "../LocalSeats";
 
@@ -274,6 +275,7 @@ function SkyjoRoom({ code, name, onLeave, seatKey = "", onMyTurn }: { code: stri
   return (
     <div className="game-room sk-room">
       {bar}
+      {v.ph === "play" && <TurnOrder players={v.players} current={v.turn} you={v.you} />}
       <div className="mind-hud panel">
         <span>🂠 {v.deckLeft} in deck</span>
         <span className="sk-discard">

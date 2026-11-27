@@ -176,3 +176,52 @@ func TestDurakLastWithCardsIsDurak(t *testing.T) {
 		t.Fatalf("seat 0 emptied their hand and should be out")
 	}
 }
+
+// armTransfer forces a position that is legal to transfer in the perevodnoy
+// variant: one undefended attack, and the defender holding a matching rank.
+func armTransfer(g *durakGame) int {
+	def := g.defSeat()
+	g.atk = []duCard{{R: 7, S: 0}}
+	g.def = []duCard{{R: 0, S: 0}}
+	g.players[def].hand = []duCard{{R: 7, S: 3}, {R: 9, S: 1}}
+	return def
+}
+
+func TestDurakTransferFlagGatesPerevodnoy(t *testing.T) {
+	// Same armed position: enabled for "durak", refused for "durak-classic".
+	gx := newDurakGame(nil, 1).(*durakGame)
+	if !gx.allowXfer {
+		t.Fatal("durak should enable transfer")
+	}
+	gc := newDurakClassicGame(nil, 1).(*durakGame)
+	if gc.allowXfer {
+		t.Fatal("durak-classic should disable transfer")
+	}
+
+	for _, tc := range []struct {
+		name string
+		g    *durakGame
+		want bool
+	}{{"transfer", gx, true}, {"classic", gc, false}} {
+		g := tc.g
+		g.phase = duPlay
+		g.players = map[int]*duPlayer{}
+		g.order = nil
+		for s := 0; s < 3; s++ {
+			g.players[s] = &duPlayer{name: "p", hand: []duCard{{R: 10, S: 2}, {R: 11, S: 2}}}
+			g.order = append(g.order, s)
+		}
+		g.attacker, g.defender = 0, 1
+		def := armTransfer(g)
+		if got := g.canTransfer(def); got != tc.want {
+			t.Fatalf("%s: canTransfer = %v, want %v", tc.name, got, tc.want)
+		}
+		// transfer() must also no-op in classic: the defender keeps their matching card.
+		before := len(g.players[def].hand)
+		g.transfer(def, duCard{R: 7, S: 3})
+		moved := before != len(g.players[def].hand)
+		if moved != tc.want {
+			t.Fatalf("%s: transfer moved a card = %v, want %v", tc.name, moved, tc.want)
+		}
+	}
+}

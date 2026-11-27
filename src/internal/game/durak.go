@@ -8,8 +8,11 @@ import (
 	"time"
 )
 
-// durakGame is Durak ("fool"), the Russian attack/defend shedding game, in the
-// throw-in + transfer (perevodnoy) variant. Suits matter here (one suit is
+// durakGame is Durak ("fool"), the Russian attack/defend shedding game. It
+// backs two registered slugs that share this code: "durak" is the throw-in +
+// transfer (perevodnoy) variant (allowXfer true), "durak-classic" is plain
+// throw-in Durak (podkidnoy) with transfers switched off. Suits matter here
+// (one suit is
 // trump), so a card is a {rank, suit} pair; ranks run 6..14 (J=11 Q=12 K=13
 // A=14). The deck is 36 cards (6..A x 4 suits); with many players we add a
 // whole deck per 6 so it scales past the usual six-handed table.
@@ -86,15 +89,21 @@ type durakGame struct {
 	def      []duCard // def[i] beats atk[i]; R==0 means still undefended
 
 	loser int // seat of the durak, or -1 (-1 also = drawn/none)
+
+	allowXfer bool // perevodnoy transfer enabled ("durak"); false for "durak-classic"
 }
 
-func newDurakGame(out Outbox, seed uint64) Game {
+func newDurakGame(out Outbox, seed uint64) Game        { return newDurak(out, seed, true) }
+func newDurakClassicGame(out Outbox, seed uint64) Game { return newDurak(out, seed, false) }
+
+func newDurak(out Outbox, seed uint64, allowXfer bool) Game {
 	return &durakGame{
-		out:     out,
-		rng:     rand.New(rand.NewPCG(seed, 0x9e3779b97f4a7c15)),
-		players: map[int]*duPlayer{},
-		phase:   duLobby,
-		loser:   -1,
+		out:       out,
+		rng:       rand.New(rand.NewPCG(seed, 0x9e3779b97f4a7c15)),
+		players:   map[int]*duPlayer{},
+		phase:     duLobby,
+		loser:     -1,
+		allowXfer: allowXfer,
 	}
 }
 
@@ -394,7 +403,7 @@ func (g *durakGame) defend(seat, idx int, card duCard) {
 }
 
 func (g *durakGame) transfer(seat int, card duCard) {
-	if seat != g.defSeat() || len(g.atk) == 0 {
+	if !g.allowXfer || seat != g.defSeat() || len(g.atk) == 0 {
 		return
 	}
 	// Only before any beat, and only when every attack shares one rank.
@@ -613,7 +622,7 @@ func (g *durakGame) viewFor(seat int) duView {
 // card): defender, nothing beaten yet, all attacks one rank, a next defender who
 // can cover, and a matching-rank card in hand.
 func (g *durakGame) canTransfer(seat int) bool {
-	if seat != g.defSeat() || len(g.atk) == 0 {
+	if !g.allowXfer || seat != g.defSeat() || len(g.atk) == 0 {
 		return false
 	}
 	r := g.atk[0].R

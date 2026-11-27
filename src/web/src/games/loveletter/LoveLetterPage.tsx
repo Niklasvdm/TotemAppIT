@@ -6,6 +6,7 @@ import { createGameRoom } from "../../api";
 import { CODE_LEN, NICK_MAX, validNick } from "../validate";
 import { useRoom } from "../useRoom";
 import { WrongGameNotice } from "../WrongGameNotice";
+import { TurnOrder } from "../TurnOrder";
 import { RoomBar } from "../RoomBar";
 import { LocalSeats, NameAddForm, type LocalPlayer } from "../LocalSeats";
 import { LossFlash, useLossPulse } from "../LossFlash";
@@ -245,6 +246,7 @@ function LoveLetterRoom({ code, name, onLeave, seatKey = "", onMyTurn }: { code:
   return (
     <div className="game-room ll-room">
       {bar}
+      {v.ph === "play" && <TurnOrder players={v.players} current={v.active} you={v.you} />}
       <LossFlash show={outPulse} icon="💔" label="knocked out" />
       <div className="mind-hud panel">
         <span>🂠 {v.deckLeft} left</span>

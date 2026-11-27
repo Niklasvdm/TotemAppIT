@@ -6,6 +6,7 @@ import { createGameRoom } from "../../api";
 import { CODE_LEN, NICK_MAX, validNick } from "../validate";
 import { useRoom } from "../useRoom";
 import { WrongGameNotice } from "../WrongGameNotice";
+import { TurnOrder } from "../TurnOrder";
 import { RoomBar } from "../RoomBar";
 import { LocalSeats, NameAddForm, type LocalPlayer } from "../LocalSeats";
 import { Card } from "../Card";
@@ -249,6 +250,7 @@ function TheGameRoom({
   return (
     <div className="game-room tg-room">
       {bar}
+      {v.ph === "playing" && <TurnOrder players={v.roster} current={v.turn} you={v.you} />}
 
       <div className="mind-hud panel">
         <span>Deck: {v.deck}</span>

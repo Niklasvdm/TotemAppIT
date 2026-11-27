@@ -6,6 +6,7 @@ import { createGameRoom } from "../../api";
 import { CODE_LEN, NICK_MAX, validNick } from "../validate";
 import { useRoom } from "../useRoom";
 import { WrongGameNotice } from "../WrongGameNotice";
+import { TurnOrder } from "../TurnOrder";
 import { RoomBar } from "../RoomBar";
 import { LocalSeats, NameAddForm, type LocalPlayer } from "../LocalSeats";
 
@@ -190,6 +191,7 @@ function ShitheadRoom({ code, name, onLeave, seatKey = "" }: { code: string; nam
   return (
     <div className="game-room sh-room">
       {bar}
+      {v.ph === "play" && <TurnOrder players={v.seats} current={v.cur} you={v.you} dir={v.dir} />}
 
       {/* table of players */}
       <div className="sh-table">

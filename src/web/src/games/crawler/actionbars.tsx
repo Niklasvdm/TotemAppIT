@@ -138,6 +138,20 @@ export function CrawlerActionBars({ v, me, onSend, compact = false, names = true
     ) });
   }
 
+  // Revive a downed ally on your tile (spends any die). Compact (mobile overlay) only:
+  // the overlay has no sidebar, so this is otherwise unreachable on touch. Desktop keeps
+  // the HeroPanel footer revive button, so adding it here too would double it up.
+  if (compact) {
+    const reviveDie = lowestDie(v.dice, 1);
+    for (const a of v.heroes.filter((h) => h.downed && h.tile === me.tile && h.s !== me.s)) {
+      bars.push({ sort: 1.5, node: (
+        <StatBar key={`revive-${a.s}`} icon="⛑️" label={`Revive ${a.n}`} costDie={1} dim={reviveDie < 0} compact={compact}
+          onClick={reviveDie >= 0 ? () => onSend({ t: "revive", ally: a.s }) : undefined}
+          title={`Revive ${a.n}: spend any unspent die to bring a downed ally back up.`} />
+      ) });
+    }
+  }
+
   bars.sort((a, b) => a.sort - b.sort);
   return <div className="cr-bars2">{bars.map((b) => b.node)}</div>;
 }

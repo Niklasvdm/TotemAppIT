@@ -6,6 +6,7 @@ import { createGameRoom } from "../../api";
 import { CODE_LEN, NICK_MAX, validNick } from "../validate";
 import { useRoom } from "../useRoom";
 import { WrongGameNotice } from "../WrongGameNotice";
+import { TurnOrder } from "../TurnOrder";
 import { RoomBar } from "../RoomBar";
 import { LocalSeats, NameAddForm, type LocalPlayer } from "../LocalSeats";
 
@@ -200,6 +201,7 @@ function JustOneRoom({ code, name, onLeave, seatKey = "" }: { code: string; name
   return (
     <div className="game-room jo-room">
       {bar}
+      {(v.ph === "clue" || v.ph === "guess") && <TurnOrder players={v.roster} current={v.guesser} you={v.you} curIcon="🔍" label="Guesser" />}
       <div className="mind-hud panel">
         <span>Round {v.round}/{v.rounds}</span>
         <span>Score {v.score}</span>
